@@ -27,3 +27,12 @@ CC0 1.0 Universal.
 
 Product names and logos are trademarks of their respective owners and are
 used for identification only.
+
+----------------------------------------------------------------------
+Home Weathermap (virgil-homeweathermap-panel)
+
+This is a modified, local fork of Grafana Network Weathermap NG v1.6.26.
+It is not the upstream plugin and is not endorsed by its authors. Files
+changed in this fork carry a "Modified in the Home Weathermap fork" note.
+Changes: a new plugin id, traffic dots that keep their place when values
+change, devices read from a query, and hiding values that stopped updating.

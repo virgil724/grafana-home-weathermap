@@ -1,3 +1,4 @@
+// Modified in the Home Weathermap fork (2026): plugin id and name. See NOTICE.
 import { FieldType, toDataFrame } from '@grafana/data';
 import { defaultNodes, getData, legacyWeathermap, theme } from 'testData';
 import { DrawnNode, Weathermap } from 'types';
@@ -219,7 +220,7 @@ describe('isSafeUrl', () => {
   test('allows safe relative Grafana paths', () => {
     expect(isSafeUrl('/d/abc123/my-dashboard')).toBe(true);
     expect(isSafeUrl('/d/abc123/my-dashboard?var-foo=bar')).toBe(true);
-    expect(isSafeUrl('public/plugins/tamirsuliman-weathermap-panel/icons/router.svg')).toBe(true);
+    expect(isSafeUrl('public/plugins/virgil-homeweathermap-panel/icons/router.svg')).toBe(true);
     expect(isSafeUrl('./relative/icon.png')).toBe(true);
   });
 

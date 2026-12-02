@@ -1,5 +1,5 @@
 {
-  "name": "tamirsuliman-weathermap-panel",
+  "name": "virgil-homeweathermap-panel",
   "version": "1.6.26",
   "description": "A modernized, actively maintained network weathermap plugin for Grafana. Continuation of the original knightss27-weathermap-panel.",
   "scripts": {

@@ -9,7 +9,7 @@
   "panels": [
     {
       "id": 1,
-      "type": "tamirsuliman-weathermap-panel",
+      "type": "virgil-homeweathermap-panel",
       "title": "Tooltip",
       "gridPos": {
         "h": 20,

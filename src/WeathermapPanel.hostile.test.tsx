@@ -1,3 +1,4 @@
+// Modified in the Home Weathermap fork (2026): plugin id and name. See NOTICE.
 // Hostile-data render matrix: shapes that have crashed the panel in the wild
 // (#178 was one instance) or can appear via hand-edited/provisioned
 // dashboards. The panel must render — degraded, never thrown.
@@ -88,7 +89,7 @@ test('zero and negative panel-ish values', () => {
 test('node icon pointing at a nonexistent bundled icon still renders', () => {
   renderPanel([goodFrame('A QUERY')], (wm) => {
     wm.nodes[0].nodeIcon = {
-      src: 'public/plugins/tamirsuliman-weathermap-panel/icons/networking/does-not-exist.svg',
+      src: 'public/plugins/virgil-homeweathermap-panel/icons/networking/does-not-exist.svg',
       name: 'networking/does-not-exist',
       size: { width: 40, height: 40 },
       padding: { vertical: 0, horizontal: 0 },
@@ -316,7 +317,7 @@ describe('unsafe URLs never reach the browser (#133)', () => {
   });
 
   test('a bundled node icon src renders its image (control)', () => {
-    const src = 'public/plugins/tamirsuliman-weathermap-panel/icons/x.svg';
+    const src = 'public/plugins/virgil-homeweathermap-panel/icons/x.svg';
     renderPanel([goodFrame('A QUERY')], iconWithSrc(src));
     const images = document.querySelectorAll('image');
     expect(images).toHaveLength(1);

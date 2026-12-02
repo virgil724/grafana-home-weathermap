@@ -1,3 +1,4 @@
+// Modified in the Home Weathermap fork (2026): plugin id and name. See NOTICE.
 import React, { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { DataFrame, FieldType, StandardEditorProps, toDataFrame } from '@grafana/data';
@@ -125,7 +126,7 @@ describe('number inputs do not store NaN (#200)', () => {
     // A real icon with a non-zero size: the basic node's 0x0 placeholder would
     // make "kept the previous value" indistinguishable from a reset.
     nodeA(initial).nodeIcon = {
-      src: 'public/plugins/tamirsuliman-weathermap-panel/icons/x.svg',
+      src: 'public/plugins/virgil-homeweathermap-panel/icons/x.svg',
       name: 'x',
       size: { width: 40, height: 40 },
       padding: { vertical: 0, horizontal: 0 },

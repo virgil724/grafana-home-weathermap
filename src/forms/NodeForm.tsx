@@ -1,3 +1,4 @@
+// Modified in the Home Weathermap fork (2026): plugin id and name. See NOTICE.
 import React, { useState } from 'react';
 import { css } from '@emotion/css';
 import {
@@ -136,7 +137,7 @@ export const NodeForm = ({ value, onChange, context }: Props) => {
       };
     } else {
       weathermap.nodes[i].nodeIcon!.src =
-        icon === 'custom_icon' ? '' : 'public/plugins/tamirsuliman-weathermap-panel/icons/' + icon + '.svg';
+        icon === 'custom_icon' ? '' : 'public/plugins/virgil-homeweathermap-panel/icons/' + icon + '.svg';
       weathermap.nodes[i].nodeIcon!.name = icon;
 
       if (weathermap.nodes[i].nodeIcon!.size.width === 0) {

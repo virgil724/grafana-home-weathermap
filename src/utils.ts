@@ -1,3 +1,4 @@
+// Modified in the Home Weathermap fork (2026): plugin id and name. See NOTICE.
 import { DataFrame, Field, FieldType, FormattedValue, GrafanaTheme2, getFieldDisplayName } from '@grafana/data';
 import merge from 'lodash.merge';
 import { Anchor, DrawnNode, Link, Node, Position, ValueMappingMode, Weathermap } from 'types';
@@ -835,7 +836,7 @@ const ALLOWED_ABSOLUTE_SCHEMES = ['http:', 'https:'];
  *
  * Safe values are:
  *  - Relative Grafana paths (no scheme), e.g. `/d/abc/my-dashboard` or
- *    `public/plugins/tamirsuliman-weathermap-panel/icons/router.svg`
+ *    `public/plugins/virgil-homeweathermap-panel/icons/router.svg`
  *  - Absolute URLs using the http:// or https:// scheme
  *
  * Everything else — including `javascript:`, `data:`, `file:`, `vbscript:`,

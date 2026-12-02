@@ -1,14 +1,18 @@
 {
   "type": "panel",
-  "name": "Network Weathermap NG",
-  "id": "tamirsuliman-weathermap-panel",
+  "name": "Home Weathermap",
+  "id": "virgil-homeweathermap-panel",
   "info": {
-    "description": "Next-generation, actively maintained network weathermap by Tamir Suliman. A continuation and fork of the deprecated Network Weathermap plugin, updated for modern Grafana.",
+    "description": "Local fork of Network Weathermap NG (Tamir Suliman, Apache-2.0) for a home network map: smooth traffic dots and devices that come and go without redrawing the map.",
     "author": {
-      "name": "Tamir Suliman",
-      "url": "https://github.com/allamiro"
+      "name": "Local fork of Network Weathermap NG by Tamir Suliman",
+      "url": "https://github.com/allamiro/grafana-network-weathermap-ng"
     },
-    "keywords": ["network weathermap", "network", "weathermap"],
+    "keywords": [
+      "network weathermap",
+      "network",
+      "weathermap"
+    ],
     "logos": {
       "small": "img/logo.svg",
       "large": "img/logo.svg"
@@ -21,17 +25,25 @@
       {
         "name": "License",
         "url": "https://github.com/allamiro/grafana-network-weathermap-ng/blob/main/LICENSE"
-      },
-      {
-        "name": "sponsor",
-        "url": "https://github.com/sponsors/allamiro"
       }
     ],
     "screenshots": [
-      { "name": "General Example 1", "path": "img/general-example.png" },
-      { "name": "General Example 2", "path": "img/example_00.png" },
-      { "name": "General Example 3", "path": "img/example_01.png" },
-      { "name": "General Example 4", "path": "img/example_02.png" }
+      {
+        "name": "General Example 1",
+        "path": "img/general-example.png"
+      },
+      {
+        "name": "General Example 2",
+        "path": "img/example_00.png"
+      },
+      {
+        "name": "General Example 3",
+        "path": "img/example_01.png"
+      },
+      {
+        "name": "General Example 4",
+        "path": "img/example_02.png"
+      }
     ],
     "version": "%VERSION%",
     "updated": "%TODAY%"

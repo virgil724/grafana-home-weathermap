@@ -1,3 +1,4 @@
+// Modified in the Home Weathermap fork (2026): plugin id and name. See NOTICE.
 import { test, expect } from '@grafana/plugin-e2e';
 import { Page, Locator } from '@playwright/test';
 
@@ -18,9 +19,9 @@ const setupPanel = async (
     .catch(() => false);
   if (hasButton) {
     await changeViz.click({ timeout: 5000 });
-    await page.getByText('Network Weathermap NG', { exact: true }).first().click();
+    await page.getByText('Home Weathermap', { exact: true }).first().click();
   } else {
-    await panelEditPage.setVisualization('Network Weathermap NG');
+    await panelEditPage.setVisualization('Home Weathermap');
   }
 };
 
