@@ -123,6 +123,10 @@ export interface Node {
   // settings.fontSizing.node when unset.
   fontSize?: number;
   fontBold?: boolean;
+  // Home Weathermap fork: added from the device query, never saved.
+  liveDevice?: boolean;
+  // Home Weathermap fork: fading out after its device went away.
+  liveFx?: 'leaving';
 }
 
 export interface LinkSide {
@@ -147,6 +151,10 @@ export interface LinkSide {
   // "To WAN"). When set, the hover tooltip labels this side's value with it
   // instead of the generic Inbound/Outbound wording.
   directionLabel?: string;
+  // Home Weathermap fork: a fixed place among the links on this anchor (0 =
+  // first). Lets a link appear or go without moving the others. Unset keeps
+  // upstream's order-of-drawing placement.
+  anchorIndex?: number;
 }
 
 export interface LinkTooltipMetric {
@@ -158,6 +166,9 @@ export interface LinkTooltipMetric {
 
 export interface Link {
   id: string;
+  // Home Weathermap fork: see Node.liveDevice / Node.liveFx.
+  liveDevice?: boolean;
+  liveFx?: 'leaving';
   nodes: [Node, Node];
   sides: {
     A: LinkSide;
@@ -277,7 +288,33 @@ export interface ArrowOptions {
   offset: number;
 }
 
+// Home Weathermap fork: Wi-Fi devices read from a query instead of being saved
+// in the map. See src/live/mergeDevices.ts.
+export interface LiveSettings {
+  enabled: boolean;
+  // Table query: one row per device (mac, label, ap, slot, status, icon). slot -1: one of the others.
+  devicesRefId: string;
+  // Query whose value is the Unix time the device list was last worked out.
+  heartbeatRefId: string;
+  heartbeatMaxAgeSec: number;
+  // Traffic values older than this show n/a and get no dots. 0 or unset: off.
+  staleAfterSec?: number;
+  fadeMs?: number;
+  // Places under each AP node (by node id), in panel coordinates.
+  slots: Record<string, Array<[number, number]>>;
+  apAnchor: Anchor;
+  deviceAnchor: Anchor;
+  statusText?: { offline?: string; unknown?: string };
+  moreLabel?: string;
+  moreIcon?: string;
+  iconBase?: string;
+  noDataText?: string;
+  nodeTemplate?: Partial<Node>;
+  linkTemplate?: Partial<Link>;
+}
+
 export interface WeathermapSettings {
+  live?: LiveSettings;
   link: {
     spacing: {
       horizontal: number;

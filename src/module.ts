@@ -1,10 +1,11 @@
+// Modified in the Home Weathermap fork (2026): the panel is wrapped by LivePanel. See NOTICE.
 import { PanelPlugin } from '@grafana/data';
 import { SimpleOptions } from './types';
-import { WeathermapPanel } from './WeathermapPanel';
+import { LivePanel } from './live/LivePanel';
 import { WeathermapBuilder } from 'forms/WeathermapBuilder';
 import { ExportForm } from 'forms/ExportForm';
 
-export const plugin = new PanelPlugin<SimpleOptions>(WeathermapPanel).setPanelOptions((builder) => {
+export const plugin = new PanelPlugin<SimpleOptions>(LivePanel).setPanelOptions((builder) => {
   return builder
     .addCustomEditor({
       id: 'weathermapEditor',

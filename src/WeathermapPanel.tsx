@@ -75,6 +75,7 @@ import {
 } from 'utils';
 import MapNode from './components/MapNode';
 import { FlowDots, FlowTrackSpec } from './live/FlowDots';
+import { isStale } from './live/stale';
 import { registerExportSvg, unregisterExportSvg } from './exportSvgRegistry';
 import ColorScale from 'components/ColorScale';
 import { LinkTooltipGraph } from './components/LinkTooltipGraph';
@@ -92,6 +93,16 @@ import { LinkTooltipGraph } from './components/LinkTooltipGraph';
 const linkFlowForwardAnimation = keyframes`
   from { stroke-dashoffset: 15; }
   to { stroke-dashoffset: 0; }
+`;
+
+// Home Weathermap fork: devices from the live query fade in and out.
+const liveFadeIn = keyframes`
+  from { opacity: 0; }
+  to { opacity: 1; }
+`;
+const liveFadeOut = keyframes`
+  from { opacity: 1; }
+  to { opacity: 0; }
 `;
 
 const linkBlinkAnimation = keyframes`
@@ -399,6 +410,9 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
 
   // Calculate the position of a link given the node and side information
   function getMultiLinkPosition(d: DrawnNode, side: LinkSide): Position {
+    // Home Weathermap fork: a link may ask for a fixed place on its anchor
+    // (LinkSide.anchorIndex), so links that come and go never move the others.
+    const slotIndex = side.anchorIndex ?? d.anchors[side.anchor].numFilledLinks;
     // Set initial x and y values for links. Defaults to center x of the node, and the middle y.
     let x = d.x;
     let y = d.y;
@@ -443,8 +457,8 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
           linkHeight * d.anchors[side.anchor].numLinks - wm.settings.link.spacing.vertical - maxLinkWidth;
         y -= fullHeight / 2;
         y +=
-          (d.anchors[side.anchor].numFilledLinks + 1) * maxLinkWidth +
-          d.anchors[side.anchor].numFilledLinks * wm.settings.link.spacing.vertical -
+          (slotIndex + 1) * maxLinkWidth +
+          slotIndex * wm.settings.link.spacing.vertical -
           maxLinkWidth;
       }
     } else if (side.anchor !== Anchor.Center) {
@@ -454,13 +468,13 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
           maxLinkWidth * (d.anchors[side.anchor].numLinks - 1) +
           wm.settings.link.spacing.horizontal * (d.anchors[side.anchor].numLinks - 1);
         x +=
-          -maxWidth / 2 + d.anchors[side.anchor].numFilledLinks * (maxLinkWidth + wm.settings.link.spacing.horizontal);
+          -maxWidth / 2 + slotIndex * (maxLinkWidth + wm.settings.link.spacing.horizontal);
       } else {
         // To be used with auto-spacing
         const paddedWidth = d.labelWidth + d.padding.horizontal * 2;
         x +=
           -paddedWidth / 2 +
-          (d.anchors[side.anchor].numFilledLinks + 1) *
+          (slotIndex + 1) *
             (paddedWidth / (nodes[d.index].anchors[side.anchor].numLinks + 1));
       }
       // Add height if we are at the bottom;
@@ -715,6 +729,9 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
   // Key: display name (from getDataFrameName).
   // dataFrameMap clamps negatives (throughput, bandwidth, link status).
   // rawFrameMap keeps them (tooltip extra metrics such as RSSI, #370).
+  const staleAfterSec = wm?.settings?.live?.staleAfterSec;
+  // When the data was asked for: the end of the query's time range.
+  const queriedAt = data.timeRange?.to?.valueOf();
   const { dataFrameMap, rawFrameMap } = useMemo(() => {
     const mode = wm?.settings?.link?.valueMappingMode;
     const values = new Map<string, number>();
@@ -728,6 +745,10 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
         for (const { name, field } of getValueSeries(frame, data.series)) {
           const fieldValues = field.values as Array<number | null | undefined>;
           const times = getTimeField(frame)?.values as Array<number | null | undefined>;
+          // Home Weathermap fork: a live value that stopped updating is missing (n/a, no dots).
+          if (!(useTimeline && effectiveScrub !== null) && isStale(times, fieldValues, queriedAt, staleAfterSec)) {
+            continue;
+          }
           const resolvedValue =
             useTimeline && effectiveScrub !== null
               ? valueAtTime(times, fieldValues, effectiveScrub)
@@ -755,7 +776,7 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
     });
     return { dataFrameMap: values, rawFrameMap: rawValues };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, wm?.settings?.link?.valueMappingMode, useTimeline, effectiveScrub]);
+  }, [data, wm?.settings?.link?.valueMappingMode, useTimeline, effectiveScrub, staleAfterSec, queriedAt]);
 
   // Minimize uneeded state changes
   const mounted = useRef(false);
@@ -1123,6 +1144,41 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
   };
 
   const [hoveredNode, setHoveredNode] = useState(null as unknown as HoveredNode);
+
+  // Home Weathermap fork: a device from the live query can go away under the
+  // mouse; its tooltip and highlight must go with it.
+  useEffect(() => {
+    if (hoveredLink && !links.some((l) => l.id === hoveredLink.link.id)) {
+      setHoveredLink(null as unknown as HoveredLink);
+    }
+    if (hoveredNode && !nodes.some((n) => n.id === hoveredNode.node.id)) {
+      setHoveredNode(null as unknown as HoveredNode);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [links, nodes]);
+
+  // Home Weathermap fork: device nodes whose link is drawn (see the node layer).
+  const liveLinkEnds = new Set(links.filter((l) => l.liveDevice).map((l) => l.nodes[1].id));
+
+  // Home Weathermap fork: fade class of a live device's node or link.
+  const fadeMs = Math.max(0, wm?.settings?.live?.fadeMs ?? 400);
+  const fadeOff =
+    (wm?.settings?.animation?.respectReducedMotion ?? true) &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const liveFxClass = (d: { liveDevice?: boolean; liveFx?: 'leaving' }): string | undefined => {
+    if (!d.liveDevice || fadeOff || fadeMs === 0) {
+      return undefined;
+    }
+    return d.liveFx === 'leaving'
+      ? css`
+          animation: ${liveFadeOut} ${fadeMs}ms ease-in forwards;
+          pointer-events: none;
+        `
+      : css`
+          animation: ${liveFadeIn} ${fadeMs}ms ease-out;
+        `;
+  };
 
   const handleNodeHover = (d: DrawnNode, e: React.MouseEvent<SVGElement>) => {
     // Only show a tooltip when the node actually has metrics configured, and
@@ -1757,7 +1813,7 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
             })`}
           >
             <g>
-              {resolvedLinks.map((d, i) => {
+              {resolvedLinks.map((d) => {
                 if (d.nodes[0].id === d.nodes[1].id) {
                   return;
                 }
@@ -1769,8 +1825,8 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
                 }
                 return (
                   <g
-                    key={i}
-                    className="line"
+                    key={d.id}
+                    className={cx('line', liveFxClass(d))}
                     data-testid="link"
                     opacity={linkOpacity(d.id)}
                     strokeOpacity={1}
@@ -1928,7 +1984,7 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
               })}
             </g>
             <g>
-              {resolvedLinks.map((d, i) => {
+              {resolvedLinks.map((d) => {
                 if (d.nodes[0].id === d.nodes[1].id || hideValueLabels) {
                   return;
                 }
@@ -1951,7 +2007,8 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
                     onMouseOut={handleLinkHoverLoss}
                     onDoubleClick={(e) => handleAddVia(d.id, e)}
                     onContextMenu={(e) => handleAddWaypointAt(d, e)}
-                    key={i}
+                    key={d.id}
+                    className={liveFxClass(d)}
                   >
                     <rect
                       x={
@@ -1988,7 +2045,7 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
               })}
             </g>
             <g>
-              {resolvedLinks.map((d, i) => {
+              {resolvedLinks.map((d) => {
                 if (
                   d.nodes[0].id === d.nodes[1].id ||
                   tempNodes[d.target.index].isConnection ||
@@ -2014,7 +2071,8 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
                     onMouseOut={handleLinkHoverLoss}
                     onDoubleClick={(e) => handleAddVia(d.id, e)}
                     onContextMenu={(e) => handleAddWaypointAt(d, e)}
-                    key={i}
+                    key={d.id}
+                    className={liveFxClass(d)}
                   >
                     <rect
                       x={
@@ -2051,7 +2109,7 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
               })}
             </g>
             <g>
-              {resolvedLinks.map((d, i) => {
+              {resolvedLinks.map((d) => {
                 if (d.nodes[0].id === d.nodes[1].id) {
                   return;
                 }
@@ -2124,7 +2182,7 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
                 }
 
                 return (
-                  <React.Fragment key={i}>
+                  <React.Fragment key={d.id}>
                     {/* A port label only renders at a real node. On a VIA link,
                         withSideData copies the origin A-side (incl. portLabel)
                         onto every downstream segment for value/color propagation,
@@ -2302,10 +2360,14 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
                 the callbacks below address nodes by their stable `d.index`.
               */}
               {[...nodes]
+                // Home Weathermap fork: nodes and links update in two passes,
+                // so a new device's node would show one frame before its link.
+                // Draw a device only once its link is there too.
+                .filter((d) => !d.liveDevice || liveLinkEnds.has(d.id))
                 .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0) || a.index - b.index)
                 .map((d) => (
+                <g key={d.id} className={liveFxClass(d)}>
                 <MapNode
-                  key={d.id}
                   {...{
                     node: d,
                     draggedNode: draggedNode,
@@ -2390,6 +2452,7 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
                     data: data,
                   }}
                 />
+                </g>
               ))}
             </g>
             <g>
