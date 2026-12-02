@@ -1,3 +1,4 @@
+// Modified in the Home Weathermap fork (2026): traffic dots (FlowDots), live devices, stale values. See NOTICE.
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import {
   dateTimeFormat,
@@ -63,7 +64,6 @@ import {
   pointAtPathPercent,
   directionAtPathLength,
   subPath,
-  pathToSvg,
   pathToPoints,
   sanitizeWaypoints,
   roundPathCorners,
@@ -74,6 +74,7 @@ import {
   pathGradientStops,
 } from 'utils';
 import MapNode from './components/MapNode';
+import { FlowDots, FlowTrackSpec } from './live/FlowDots';
 import { registerExportSvg, unregisterExportSvg } from './exportSvgRegistry';
 import ColorScale from 'components/ColorScale';
 import { LinkTooltipGraph } from './components/LinkTooltipGraph';
@@ -2173,9 +2174,10 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
                 panel master switch (or per-link 'enabled' override), gated by
                 prefers-reduced-motion, edit-mode pause, timeline-scrub pause
                 (animation reflects live motion; scrubbing is a replay), link
-                down state, and the max-animated-links cap. Dots are SMIL
-                animateMotion elements — the compositor animates them with no
-                React re-renders and no requestAnimationFrame.
+                down state, and the max-animated-links cap. Home Weathermap fork:
+                dots are drawn by FlowDots (one requestAnimationFrame loop, no
+                React re-renders per frame) so they keep their place when the
+                data refreshes, instead of SMIL animateMotion, which jumped.
               */}
               {(() => {
                 const anim = wm.settings.animation;
@@ -2192,7 +2194,10 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
                     return globalOn ? override !== 'disabled' : override === 'enabled';
                   })
                   .slice(0, Math.max(0, anim?.maxAnimatedLinks ?? 100));
-                return animated.map((d) => {
+                // Home Weathermap fork: dots are collected here and drawn by
+                // FlowDots, which keeps each dot's place across data refreshes.
+                const tracks: FlowTrackSpec[] = [];
+                const markers = animated.map((d) => {
                   // Down link (#273): traffic cannot flow, so instead of dots
                   // the link gets static ✕ markers in its down color — never
                   // animated, on both halves plus the middle.
@@ -2258,44 +2263,34 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
                       bandwidth: d.sides.Z.bandwidth,
                     });
                   }
-                  return dirs.map((dir) => {
+                  dirs.forEach((dir) => {
                     // Zero, missing, NaN, or negative traffic — and a missing
                     // or zero bandwidth — all resolve to "no dots".
                     const utilization =
                       dir.bandwidth > 0 ? clampUtilization(Math.max(0, dir.value) / dir.bandwidth) : 0;
                     const dotCount = utilizationToDotCount(utilization);
                     const speed = utilizationToSpeed(utilization);
-                    if (dotCount === 0 || speed === 0) {
-                      return null;
-                    }
                     const length = pathTotalLength(dir.path);
-                    if (!Number.isFinite(length) || length === 0) {
-                      return null;
-                    }
-                    const dur = length / speed;
-                    const color = getScaleColor(dir.value, dir.bandwidth);
-                    return (
-                      <g key={`${d.id}-anim-${dir.key}`} pointerEvents="none">
-                        {Array.from({ length: dotCount }, (_, dotIndex) => (
-                          <circle
-                            key={dotIndex}
-                            data-testid="link-anim-dot"
-                            r={Math.max(1.5, d.stroke / 4)}
-                            fill={color}
-                            opacity={0.9}
-                          >
-                            <animateMotion
-                              path={pathToSvg(dir.path)}
-                              dur={`${dur}s`}
-                              begin={`${-((dotIndex * dur) / dotCount)}s`}
-                              repeatCount="indefinite"
-                            />
-                          </circle>
-                        ))}
-                      </g>
-                    );
+                    // A direction without traffic still gets a track with no
+                    // dots, so its dots fade out instead of vanishing.
+                    tracks.push({
+                      key: `${d.id}-anim-${dir.key}`,
+                      path: dir.path,
+                      count: dotCount > 0 && speed > 0 && Number.isFinite(length) && length > 0 ? dotCount : 0,
+                      speed,
+                      color: anim?.dotColor || getScaleColor(dir.value, dir.bandwidth),
+                      radius: anim?.dotRadius && anim.dotRadius > 0 ? anim.dotRadius : Math.max(1.5, d.stroke / 4),
+                      outline: anim?.dotOutline || undefined,
+                    });
                   });
+                  return null;
                 });
+                return (
+                  <>
+                    {markers}
+                    <FlowDots tracks={tracks} />
+                  </>
+                );
               })()}
             </g>
             <g>

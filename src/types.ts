@@ -1,3 +1,4 @@
+// Modified in the Home Weathermap fork (2026): dot look and live-device settings. See NOTICE.
 import { DataFrame } from '@grafana/data';
 
 export interface PanelOptions {
@@ -335,6 +336,11 @@ export interface WeathermapSettings {
     // live traffic, ✕ = down). Rendered only while animation is active, so a
     // panel without animation never shows it. Default true.
     showLegend?: boolean;
+    // Home Weathermap fork: dot look. Unset keeps upstream's look (line color,
+    // radius from the stroke width, no outline).
+    dotColor?: string;
+    dotRadius?: number;
+    dotOutline?: string;
   };
   fontSizing: {
     node: number;
