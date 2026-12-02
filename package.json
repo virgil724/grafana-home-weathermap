@@ -1,6 +1,6 @@
 {
   "name": "virgil-homeweathermap-panel",
-  "version": "1.6.26",
+  "version": "1.6.26-home.1",
   "description": "A modernized, actively maintained network weathermap plugin for Grafana. Continuation of the original knightss27-weathermap-panel.",
   "scripts": {
     "postinstall": "patch-package",
