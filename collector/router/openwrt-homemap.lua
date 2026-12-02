@@ -4,13 +4,13 @@
 -- Why not the stock collectors: the ethtool collector truncates the 64-bit chip counters to
 -- 32 bits (RxGoodByte 142412716584 came out as 678807219), and wifi_stations prints no bytes
 -- on this firmware (the iwinfo Lua binding has none). Chip counters come from the reviewed
--- omini-fdb script (ethtool -S, as decimal strings); station bytes from ubus iwinfo.
+-- counters script (/usr/libexec/homemap/counters) (ethtool -S, as decimal strings); station bytes from ubus iwinfo.
 local ubus = require "ubus"
 
 local function chip()
   local rx = metric("homemap_chip_receive_bytes_total", "counter")
   local tx = metric("homemap_chip_transmit_bytes_total", "counter")
-  local f = io.popen("/usr/libexec/rpcd/omini-fdb call counters </dev/null 2>/dev/null")
+  local f = io.popen("/usr/libexec/homemap/counters call counters </dev/null 2>/dev/null")
   if not f then
     return
   end

@@ -9,7 +9,9 @@ Standard-library Python, image `ghcr.io/virgil724/homemap-collector` (`Dockerfil
 - `router/openwrt-homemap.lua`: collector for `prometheus-node-exporter-lua` on OpenWrt APs
   (`/usr/lib/lua/prometheus-collectors/homemap.lua`). The stock ethtool collector truncates the
   64-bit switch counters to 32 bits, and `wifi_stations` prints no bytes on 25.12; this one reads
-  the counters through the `omini-fdb` rpcd script and the stations through ubus iwinfo.
+  the counters through `router/openwrt-counters.sh` (installed as `/usr/libexec/homemap/counters`,
+  mode 0755; needs the `ethtool` package; it was first written as an rpcd plugin, hence its
+  `list`/`call` interface) and the stations through ubus iwinfo.
 - `homemap_sync.py`: works out which Wi-Fi device is drawn where (`devices.py`) and serves the
   device list, a heartbeat and the device link traffic for the panel's live settings.
 
