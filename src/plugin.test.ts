@@ -30,20 +30,18 @@ test('asset paths use the plugin id from plugin.json (#41)', () => {
   expect(wrongIds).toEqual([]);
 });
 
-// grafanaDependency was once >=12.0.0 while the plugin supported 11, which
-// hid it from every Grafana 11 install. The API compatibility workflow checks
-// a list of Grafana versions; the oldest one checked must be exactly the
-// minimum the plugin declares, so neither can drift without the other.
-test('grafanaDependency matches the oldest Grafana version CI checks', () => {
+// Home Weathermap fork: upstream compared grafanaDependency with its compatibility
+// workflow, which this fork does not run. The Grafana this fork ships in (Dockerfile)
+// must satisfy the declared minimum instead.
+test('the Grafana in the Dockerfile satisfies grafanaDependency', () => {
   const declared = pluginJson.dependencies.grafanaDependency.match(/^>=(\d+\.\d+\.\d+)$/)?.[1];
-  const workflow = fs.readFileSync(path.join(repoRoot, '.github/workflows/compatibility.yml'), 'utf8');
-  const matrix = workflow.match(/grafana-version:\s*\[([^\]]+)\]/)?.[1];
-  const checked = (matrix ?? '').split(',').map((v) => v.trim().replace(/['"]/g, ''));
+  const dockerfile = fs.readFileSync(path.join(repoRoot, 'Dockerfile'), 'utf8');
+  const shipped = dockerfile.match(/^FROM grafana\/grafana:(\d+\.\d+\.\d+)@sha256:/m)?.[1];
   const byVersion = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 
   expect(declared).toBeDefined();
-  expect(checked.length).toBeGreaterThan(0);
-  expect([...checked].sort(byVersion)[0]).toBe(declared);
+  expect(shipped).toBeDefined();
+  expect(byVersion(shipped!, declared!)).toBeGreaterThanOrEqual(0);
 });
 
 // Grafana's plugin review (1.6.23) rejected a document-wide lookup: the SVG

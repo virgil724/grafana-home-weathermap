@@ -1,0 +1,7 @@
+# Home Weathermap collectors: r6900_exporter.py and homemap_sync.py. Built by .github/workflows/image.yml.
+FROM python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+RUN apk add --no-cache openssh-client
+COPY collector/*.py /app/
+WORKDIR /app
+USER 65534:65534
+ENTRYPOINT ["python", "-u"]

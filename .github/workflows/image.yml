@@ -34,3 +34,25 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: ghcr.io/virgil724/grafana-home-weathermap:${{ steps.tag.outputs.tag }}
+  collector:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: cd collector && python -m unittest -v
+      - id: tag
+        run: echo "tag=$(git rev-parse --short=8 HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.collector
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/virgil724/homemap-collector:${{ steps.tag.outputs.tag }}
