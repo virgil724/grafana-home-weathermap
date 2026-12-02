@@ -2,7 +2,7 @@
 // The real panel, drawing a map with devices merged in.
 import React from 'react';
 import { FieldType, getDefaultRelativeTimeRange, getTimeZone, LoadingState, PanelProps, toDataFrame } from '@grafana/data';
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import { WeathermapPanel } from '../WeathermapPanel';
 import { SimpleOptions, Weathermap } from '../types';
 import { theme } from '../testData';
@@ -103,4 +103,17 @@ test('a device node is only drawn together with its link', () => {
   );
   expect(lines).toHaveLength(1);
   expect(r.getAllByText('aa:01')).toHaveLength(1);
+});
+
+test('the tooltip of a device goes away with the device', () => {
+  const { wm, ap, live } = liveMap();
+  const items = deviceItems(wm, live, [dev('aa:01', ap, 0)], theme);
+  const r = render(<WeathermapPanel {...draw(mergeDevices(wm, live, items, []))} />);
+  const deviceLine = [...r.container.querySelectorAll('[data-testid="link"]')].find((l) =>
+    (l.getAttribute('class') ?? '').includes('css-')
+  )!;
+  fireEvent.mouseMove(deviceLine.firstChild!, { clientX: 100, clientY: 150 });
+  expect(r.queryAllByText(/Usage -/).length).toBeGreaterThan(0);
+  r.rerender(<WeathermapPanel {...draw(wm)} />);
+  expect(r.queryAllByText(/Usage -/)).toHaveLength(0);
 });
