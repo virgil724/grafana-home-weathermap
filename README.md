@@ -1,3 +1,10 @@
+> **Home Weathermap** — a modified fork of [Network Weathermap NG](https://github.com/allamiro/grafana-network-weathermap-ng)
+> v1.6.26 (Apache-2.0) for one home network map. Not the upstream plugin and not endorsed by its authors.
+> Changes: traffic dots keep their place when the data refreshes (`src/live/dotMotion.ts`, `FlowDots.tsx`),
+> Wi-Fi devices read from a query and merged in at render time without being saved (`src/live/LivePanel.tsx`,
+> `mergeDevices.ts`), and live values that stopped updating show n/a (`src/live/stale.ts`). See NOTICE.
+> Image: `ghcr.io/virgil724/grafana-home-weathermap` (Grafana 13.3.2 with this panel).
+
 <div align="center">
 
 <table>
