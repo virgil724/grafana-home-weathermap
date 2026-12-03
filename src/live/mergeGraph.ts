@@ -239,5 +239,21 @@ export function mergeGraph(wm: Weathermap, items: Map<string, Shown>, leaving: S
       });
     }
   }
-  return { ...wm, nodes: [...wm.nodes, ...nodes], links: [...wm.links, ...links] };
+  // The canvas fits the graph (with room for labels), so any wiring is drawn whole.
+  let maxX = 0;
+  let maxY = 0;
+  for (const n of [...wm.nodes, ...nodes]) {
+    maxX = Math.max(maxX, n.position[0]);
+    maxY = Math.max(maxY, n.position[1]);
+  }
+  const panelSize =
+    nodes.length > 0 ? { width: Math.round(maxX + FIT_MARGIN), height: Math.round(maxY + FIT_MARGIN) } : wm.settings.panel.panelSize;
+  return {
+    ...wm,
+    nodes: [...wm.nodes, ...nodes],
+    links: [...wm.links, ...links],
+    settings: { ...wm.settings, panel: { ...wm.settings.panel, panelSize } },
+  };
 }
+
+const FIT_MARGIN = 130;

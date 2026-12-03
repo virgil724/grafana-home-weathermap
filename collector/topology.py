@@ -188,8 +188,10 @@ def stable_tree(state, fresh, readable, need=3):
 
 # Layout --------------------------------------------------------------------------------------
 # The chain of switches from the root goes left to right along the top; everything else hangs
-# below its parent as a tidy tree. Each chain node owns a column as wide as what hangs below it.
-UNIT, ROW, TOP, LEFT, GAP = 150, 230, 130, 110, 40
+# below its parent as a tidy tree. A node's leaves (nothing below them) come first, in rows of at
+# most WRAP; its branches follow to their right. Each chain node owns a column as wide as what hangs
+# below it.
+UNIT, ROW, LEAF_ROW, TOP, LEFT, GAP, WRAP = 150, 230, 150, 130, 110, 40, 3
 R, L, B, T = 4, 3, 2, 1  # panel anchors
 
 
@@ -221,20 +223,26 @@ def layout(items, root):
     def below(k):
         return [c for c in kids.get(k, []) if c not in in_chain]
 
+    def split(k):
+        bl = below(k)
+        return [c for c in bl if not kids.get(c)], [c for c in bl if kids.get(c)]
+
     def width(k):  # in units, of k and what hangs below it
-        return max(1, sum(width(c) for c in below(k)))
+        leaves, branches = split(k)
+        return max(1, min(len(leaves), WRAP) + sum(width(c) for c in branches))
 
     out = {}
 
     def place(k, left, y):
         w = width(k)
-        x = left + (w - 1) * UNIT / 2
-        out[k] = [x, y]
-        cl = left
-        for c in below(k):
+        out[k] = [left + (w - 1) * UNIT / 2, y]
+        leaves, branches = split(k)
+        for i, c in enumerate(leaves):
+            out[c] = [left + (i % WRAP) * UNIT, y + ROW + (i // WRAP) * LEAF_ROW]
+        cl = left + min(len(leaves), WRAP) * UNIT
+        for c in branches:
             place(c, cl, y + ROW)
             cl += width(c) * UNIT
-        return x
 
     left = LEFT
     for k in chain:
@@ -245,8 +253,7 @@ def layout(items, root):
         p = items[k]["parent"]
         if p is None:
             result[k] = (round(x), round(y), None, None, 0)
-            continue
-        if k in in_chain:
+        elif k in in_chain:
             result[k] = (round(x), round(y), R, L, 0)
         else:
             result[k] = (round(x), round(y), B, T, below(p).index(k))

@@ -92,6 +92,8 @@ describe('graphItems', () => {
     expect(merged.nodes).toHaveLength(4);
     expect(merged.links).toHaveLength(3);
     expect(stripDevices(merged, empty)).toMatchObject({ nodes: [], links: [] });
+    // The canvas fits the farthest node (x 560, y 360) plus the margin.
+    expect(merged.settings.panel.panelSize).toEqual({ width: 690, height: 490 });
   });
 
   test('leaving items fade with no traffic', () => {

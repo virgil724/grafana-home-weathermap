@@ -212,6 +212,15 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(a["pc"][2:4], (tp.B, tp.T))
         self.assertGreater(a["pc"][1], tp.TOP)
 
+    def test_leaves_wrap(self):
+        items = self.items()
+        for i in range(7):
+            items[f"leaf{i}"] = {"parent": "pc", "kind": "device", "order": i}
+        a = tp.layout(items, "ont")
+        rows = sorted({a[f"leaf{i}"][1] for i in range(7)})
+        self.assertEqual(len(rows), 3)  # 3 + 3 + 1
+        self.assertEqual(rows[1] - rows[0], tp.LEAF_ROW)
+
     def test_columns_do_not_overlap(self):
         a = tp.layout(self.items(), "ont")
         rows = {}
