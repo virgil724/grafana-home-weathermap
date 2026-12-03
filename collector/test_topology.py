@@ -97,6 +97,12 @@ class TreeTest(unittest.TestCase):
         self.assertEqual(t.locate(VM1), ("node", "pve2"))
         self.assertEqual(t.locate(D1), ("port", "r6900", "port1"))
 
+    def test_in_line_switch_aged_out_of_the_router_table(self):
+        """RBR20 mostly talks to things below it: the router forgot its MACs."""
+        v = views()
+        v["r6900"]["ports"]["port3"] -= {RBR}
+        self.assertEqual(shape(tp.Tree(v, INFRA)), shape(tp.Tree(views(), INFRA)))
+
     def test_lost_below_a_switch_that_does_not_list_it(self):
         v = views()
         v["r6900"]["ports"]["port3"].add(mac(98))  # only the router still has it

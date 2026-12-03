@@ -77,13 +77,29 @@ class Tree:
             s = queue.pop(0)
             for p, ms in sorted(self.downstream(s).items(), key=lambda x: natural(x[0])):
                 behind = self._owners(ms) - set(self.nodes) - {s}
-                todo = list(behind)
-                while todo:
-                    i = todo.pop()
-                    for below in self.downstream(i, self.uplink_of(i)).values():
-                        for k in self._owners(below) - set(self.nodes) - {s} - behind:
-                            behind.add(k)
-                            todo.append(k)
+                placed_macs = set().union(*(self.macs_of(a) for a in self.nodes))
+                while True:
+                    todo = list(behind)
+                    while todo:
+                        i = todo.pop()
+                        for below in self.downstream(i, self.uplink_of(i)).values():
+                            for k in self._owners(below) - set(self.nodes) - {s} - behind:
+                                behind.add(k)
+                                todo.append(k)
+                    # A switch s has not heard from lately (its entry aged out) still counts when it
+                    # lists below itself something behind this port and sees s's side on its uplink.
+                    more = set()
+                    for c, v in self.views.items():
+                        if not v or c in self.nodes or c in behind:
+                            continue
+                        up = self.uplink_of(c)
+                        if not up or not (v["ports"].get(up, set()) & placed_macs):
+                            continue
+                        if any(self._owners(m) & behind for m in self.downstream(c, up).values()):
+                            more.add(c)
+                    if not more:
+                        break
+                    behind |= more
                 direct = sorted(c for c in behind if not any(i != c and self._sees_below(i, c) for i in behind))
                 parent, port = s, p
                 if len(direct) > 1:
