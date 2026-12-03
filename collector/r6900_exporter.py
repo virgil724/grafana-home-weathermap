@@ -21,7 +21,7 @@ MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 
 def parse(lines):
     """One snapshot as a dict. Unknown or malformed lines are skipped."""
-    snap = {"chip": {}, "stations": [], "leases": [], "radios": {}}
+    snap = {"chip": {}, "stations": [], "leases": [], "radios": {}, "fdb": [], "self": set()}
     for line in lines:
         f = line.split()
         if not f:
@@ -38,6 +38,13 @@ def parse(lines):
                     snap["stations"].append(
                         {"ifname": f[1], "mac": mac, "signal": int(f[3]), "tx": int(f[5]), "rx": int(f[6])}
                     )
+            elif f[0] == "fdb" and len(f) == 4:
+                mac = f[3].lower()
+                if MAC.match(mac):
+                    snap["fdb"].append({"port": f"port{int(f[1])}", "vlan": int(f[2]), "mac": mac})
+            elif f[0] == "self" and len(f) == 2:
+                if MAC.match(f[1].lower()):
+                    snap["self"].add(f[1].lower())
             elif f[0] == "lease" and len(f) >= 4:
                 mac = f[2].lower()
                 if MAC.match(mac):
@@ -80,6 +87,13 @@ def render(snap, age, max_age):
         out.append(f"homemap_station_receive_bytes_total{lab} {s['rx']}")
         out.append(f"homemap_station_transmit_bytes_total{lab} {s['tx']}")
         out.append(f"homemap_station_signal_dbm{lab} {s['signal']}")
+    # Where the switch learned each MAC (front ports only), and the router's own MAC.
+    out.append("# TYPE homemap_fdb_info gauge")
+    for e in snap["fdb"]:
+        out.append(f"homemap_fdb_info{labels(port=e['port'], vlan=e['vlan'], mac=e['mac'], wireless=0)} 1")
+    out.append("# TYPE homemap_bridge_mac_info gauge")
+    for m in sorted(snap["self"]):
+        out.append(f"homemap_bridge_mac_info{labels(mac=m)} 1")
     out.append("# TYPE homemap_dhcp_lease_info gauge")
     for lease in snap["leases"]:
         out.append(f"homemap_dhcp_lease_info{labels(mac=lease['mac'], ip=lease['ip'], hostname=lease['hostname'])} 1")

@@ -13,19 +13,22 @@ import { LoadingState, PanelData, PanelProps } from '@grafana/data';
 import { locationService } from '@grafana/runtime';
 import { useTheme2 } from '@grafana/ui';
 import { WeathermapPanel } from '../WeathermapPanel';
-import { LiveDevice, deviceItems, heartbeatAge, mergeDevices, parseDevices, stripDevices } from './mergeDevices';
+import { DeviceStatus, deviceItems, heartbeatAge, mergeDevices, parseDevices, stripDevices } from './mergeDevices';
+import { GraphRow, Shown as GraphShown, graphItems, mergeGraph, parseGraph } from './mergeGraph';
 
-type Items = ReturnType<typeof deviceItems>;
-type Shown = Items extends Map<string, infer V> ? V : never;
+// Device rows (mode 'devices') or graph rows (mode 'graph'): both carry a status.
+type Row = { status: DeviceStatus };
+type Shown = GraphShown;
+type Items = Map<string, Shown>;
 
 const NO_ITEMS: Items = new Map();
-const NO_DEVICES: LiveDevice[] = [];
+const NO_DEVICES: Row[] = [];
 
 export interface DeviceState {
   // The data this state was worked out from.
   data: PanelData | null;
-  lastGood: LiveDevice[] | null;
-  shown: LiveDevice[];
+  lastGood: Row[] | null;
+  shown: Row[];
   noData: boolean;
 }
 
@@ -37,7 +40,8 @@ export const NO_DEVICE_STATE: DeviceState = { data: null, lastGood: null, shown:
  * map stays as it is.
  */
 export function nextDevices(prev: DeviceState, data: PanelData, live: LiveSettings, ownRefIds: Set<string>): DeviceState {
-  const parsed = parseDevices(data.series, live.devicesRefId);
+  const parsed: Row[] | null =
+    live.mode === 'graph' ? parseGraph(data.series, live.devicesRefId) : parseDevices(data.series, live.devicesRefId);
   if (data.state === LoadingState.Loading && parsed === null && prev.data) {
     return { ...prev, data };
   }
@@ -88,7 +92,12 @@ export const LivePanel: React.FC<PanelProps<SimpleOptions>> = (props) => {
 
   const signature = JSON.stringify(devices);
   const items = useMemo(
-    () => (on && live && wm ? deviceItems(wm, live, devices, theme) : NO_ITEMS),
+    () =>
+      on && live && wm
+        ? live.mode === 'graph'
+          ? graphItems(live, devices as GraphRow[], theme)
+          : (deviceItems(wm, live, devices as Parameters<typeof deviceItems>[2], theme) as Items)
+        : NO_ITEMS,
     // `devices` is a new array on every refresh; only a real change matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [on, live, wm, signature, theme]
@@ -144,7 +153,12 @@ export const LivePanel: React.FC<PanelProps<SimpleOptions>> = (props) => {
   }, []);
 
   const merged = useMemo(
-    () => (on && live && wm ? mergeDevices(wm, live, items, leavingList) : wm),
+    () =>
+      on && live && wm
+        ? live.mode === 'graph'
+          ? mergeGraph(wm, items, leavingList)
+          : mergeDevices(wm, live, items as Parameters<typeof mergeDevices>[2], leavingList as Parameters<typeof mergeDevices>[3])
+        : wm,
     [on, live, wm, items, leavingList]
   );
   const panelOptions = useMemo(

@@ -8,6 +8,11 @@ devices.py; and serves for the Home Weathermap panel:
   home_map_flow_bps{link,dir}            traffic of each device link (A: AP -> device)
 Standard library only.
 
+With "infra" in the config it also draws the whole map from the switches' MAC tables (graph.py):
+  home_map_node_info{id,key,parent,label,icon,kind,status,x,y,a_anchor,z_anchor,a_index,
+                     port_parent,port_self,link,mac,band,signal} 1
+  home_map_flow_bps{link="g:<key>",dir}  traffic of each of its links (A: parent -> node)
+
 Environment: PROM_URL, CONFIG (JSON file), STATE (JSON file), PORT (default 9102),
 EVERY (seconds, default 15).
 Config: {"slots": {"rbr20": 3, ...}, "grace_sec": 600, "names": {"aa:bb:..": "Phone"},
@@ -26,6 +31,8 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import graph  # noqa: E402
+import routeros  # noqa: E402
 from devices import assign_slots, update, view  # noqa: E402
 
 
@@ -126,27 +133,91 @@ def step(state, query, cfg, now):
     return state, view(state, reading), rates
 
 
+def credentials(path):
+    """username/password from a small YAML file of `key: value` lines (mktxp's credentials file)."""
+    out = {}
+    for line in pathlib.Path(path).read_text(encoding="utf-8").splitlines():
+        k, sep, v = line.partition(":")
+        if sep:
+            out[k.strip()] = v.strip().strip("'\"")
+    return out["username"], out["password"]
+
+
+def read_rb(cfg):
+    """The RB5009's view and DHCP names, or None when it cannot be read."""
+    ros = cfg.get("routeros")
+    if not ros:
+        return None
+    try:
+        user, password = credentials(ros["credentials"])
+        api = routeros.Api(ros["host"], user, password, timeout=8)
+        try:
+            return routeros.rb_view(api, cfg["infra"][ros["key"]]["uplink"])
+        finally:
+            api.close()
+    except Exception as e:  # unreachable or refused: the map marks it unknown
+        print(time.strftime("%H:%M:%S"), "routeros failed:", e, flush=True)
+        return None
+
+
+def graph_step(state, query, cfg, now, rb):
+    views, wifi, names, guests = graph.read(query, cfg, rb)
+    state, items, layout, links = graph.step(state, views, wifi, names, guests, cfg, now)
+    rates = {}
+    for key, q in graph.rate_queries(cfg).items():
+        by = graph.FAMILIES[key[0]][2]
+        rates[key] = {tuple(lab.get(b, "") for b in by): v for lab, v in query(q)}
+    return state, items, layout, links, graph.flows(links, rates)
+
+
+def render_graph(items, layout, links, flows):
+    ids = {k: f"{k}@{layout[k][0]},{layout[k][1]}" for k in items}
+    out = ["# TYPE home_map_node_info gauge"]
+    for k in sorted(items):
+        it = items[k]
+        x, y, a_anchor, z_anchor, a_index = layout[k]
+        has = bool(links.get(k)) and it["status"] == "online"
+        sig = it.get("signal")
+        out.append("home_map_node_info" + labels(
+            id=ids[k], key=k, parent=ids.get(it["parent"], ""), label=it["label"], icon=it.get("icon", ""),
+            kind=it["kind"], status=it["status"], x=x, y=y, a_anchor="" if a_anchor is None else a_anchor,
+            z_anchor="" if z_anchor is None else z_anchor, a_index=a_index, port_parent=it.get("port_parent", ""),
+            port_self=it.get("port_self", ""), link=f"g:{k}" if has else "", mac=it.get("mac", ""),
+            band=it.get("band", ""), signal="" if sig is None else sig) + " 1")  # fmt: skip
+    out.append("# TYPE home_map_flow_bps gauge")
+    for (k, d), v in sorted(flows.items()):
+        if items.get(k, {}).get("status") == "online":
+            out.append("home_map_flow_bps" + labels(link=f"g:{k}", dir=d) + f" {v:.0f}")
+    return "\n".join(out) + "\n"
+
+
 def main():
     env = os.environ
     cfg = json.loads(pathlib.Path(env["CONFIG"]).read_text(encoding="utf-8"))
     state_path = pathlib.Path(env["STATE"])
-    state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    saved = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    if "legacy" not in saved:  # the state file before the graph: the device list only
+        saved = {"legacy": saved, "graph": {}}
+    state, gstate = saved["legacy"], saved["graph"]
     every = float(env.get("EVERY", "15"))
     query = lambda q: prom_query(env["PROM_URL"], q)  # noqa: E731
     lock = threading.Lock()
     current = {"text": None}
 
     def loop():
-        nonlocal state
+        nonlocal state, gstate
         while True:
             now = time.time()
             try:
                 state, devs, rates = step(state, query, cfg, now)
                 text = render(devs, rates, now, cfg)
+                if cfg.get("infra"):
+                    gstate, items, layout, links, flows = graph_step(gstate, query, cfg, now, read_rb(cfg))
+                    text += render_graph(items, layout, links, flows)
                 with lock:
                     current["text"] = text
                 tmp = state_path.with_suffix(".tmp")
-                tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+                tmp.write_text(json.dumps({"legacy": state, "graph": gstate}, ensure_ascii=False), encoding="utf-8")
                 os.replace(tmp, state_path)
             except Exception as e:  # Prometheus down or a bad answer: keep the old heartbeat, so the map says so
                 print(time.strftime("%H:%M:%S"), "sync failed:", e, flush=True)

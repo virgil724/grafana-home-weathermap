@@ -16,7 +16,12 @@ sta eth1 02:00:00:00:00:0A -66 22378 138322 159150 1000 26000
 sta eth2 not-a-mac -50 1 2 3 4 5
 lease 86400 02:00:00:00:00:0a 192.0.2.5 phone"a\\b
 lease 61719 02:00:00:00:00:0b 192.0.2.6 *
-arp 192.0.2.5 0x2 02:00:00:00:00:0a""".splitlines()
+arp 192.0.2.5 0x2 02:00:00:00:00:0a
+self 02:00:00:00:00:F0
+self 02:00:00:00:00:F1
+fdb 3 1 02:00:00:00:00:0c
+fdb 9 1 02:00:00:00:00:0d
+fdb 1 1 bad""".splitlines()
 
 
 class R6900(unittest.TestCase):
@@ -28,6 +33,9 @@ class R6900(unittest.TestCase):
         self.assertEqual(s["radios"], {"eth1": "2g", "eth2": "5g"})
         self.assertEqual(s["stations"], [{"ifname": "eth1", "mac": "02:00:00:00:00:0a", "signal": -66, "tx": 138322, "rx": 159150}])
         self.assertEqual([lease["hostname"] for lease in s["leases"]], ['phone"a\\b', "*"])
+        # Port 9 passes the parser (the router script only prints 0-4); a bad MAC does not.
+        self.assertEqual([e["mac"] for e in s["fdb"]], ["02:00:00:00:00:0c", "02:00:00:00:00:0d"])
+        self.assertEqual(s["self"], {"02:00:00:00:00:f0", "02:00:00:00:00:f1"})
 
     def test_render_fresh(self):
         text = rx.render(rx.parse(SNAP), 5, 40)
@@ -35,12 +43,15 @@ class R6900(unittest.TestCase):
         self.assertIn('homemap_chip_receive_bytes_total{device="port0"} 125326683801', text)
         self.assertIn('homemap_station_transmit_bytes_total{ifname="eth1",band="2g",mac="02:00:00:00:00:0a"} 138322', text)
         self.assertIn('hostname="phone\\"a\\\\b"', text)
+        self.assertIn('homemap_fdb_info{port="port3",vlan="1",mac="02:00:00:00:00:0c",wireless="0"} 1', text)
+        self.assertIn('homemap_bridge_mac_info{mac="02:00:00:00:00:f0"} 1', text)
 
     def test_stale_or_missing_serves_no_values(self):
         for snap, age in ((rx.parse(SNAP), 41), (None, 0)):
             text = rx.render(snap, age, 40)
             self.assertIn("homemap_r6900_up 0", text)
             self.assertNotIn("bytes_total", text)
+            self.assertNotIn("fdb_info", text)
 
 
 CFG = {

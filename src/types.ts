@@ -292,6 +292,10 @@ export interface ArrowOptions {
 // in the map. See src/live/mergeDevices.ts.
 export interface LiveSettings {
   enabled: boolean;
+  // 'devices' (default): Wi-Fi devices merged into the saved map. 'graph': the whole map comes from
+  // the devices query, one row per node (id, parent, label, icon, status, x, y, a_anchor, z_anchor,
+  // a_index, port_parent, port_self, link); the saved map only holds the templates.
+  mode?: 'devices' | 'graph';
   // Table query: one row per device (mac, label, ap, slot, status, icon). slot -1: one of the others.
   devicesRefId: string;
   // Query whose value is the Unix time the device list was last worked out.

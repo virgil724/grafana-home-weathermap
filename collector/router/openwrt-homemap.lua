@@ -1,4 +1,4 @@
--- homemap: switch chip byte counters and per-station Wi-Fi bytes for the home network map.
+-- homemap: switch chip byte counters, the bridge MAC table and per-station Wi-Fi bytes for the home network map.
 -- Read-only. Installed as /usr/lib/lua/prometheus-collectors/homemap.lua on the OpenWrt APs.
 --
 -- Why not the stock collectors: the ethtool collector truncates the 64-bit chip counters to
@@ -19,6 +19,43 @@ local function chip()
   for dev, r, t in out:gmatch('"([%w%._%-]+)":{"rx":"(%d+)","tx":"(%d+)"}') do
     rx({ device = dev }, r)
     tx({ device = dev }, t)
+  end
+end
+
+-- Where the bridge learned each MAC (br-lan, from the counters script's `get`), and the AP's own MAC.
+local function fdb()
+  local m_fdb = metric("homemap_fdb_info", "gauge")
+  local m_self = metric("homemap_bridge_mac_info", "gauge")
+  local f = io.popen("/usr/libexec/homemap/counters call get </dev/null 2>/dev/null")
+  if not f then
+    return
+  end
+  local out = f:read("*a") or ""
+  f:close()
+  -- Every interface's MAC is the AP's own (the Wi-Fi ones send as themselves).
+  local selves = {}
+  local self = out:match('^{"mac":"([%x:]+)"')
+  if self then
+    selves[string.lower(self)] = true
+  end
+  local a = io.popen("cat /sys/class/net/*/address 2>/dev/null")
+  if a then
+    for m in (a:read("*a") or ""):gmatch("([%x:]+)") do
+      if #m == 17 and m ~= "00:00:00:00:00:00" then
+        selves[string.lower(m)] = true
+      end
+    end
+    a:close()
+  end
+  for m in pairs(selves) do
+    m_self({ mac = m }, 1)
+  end
+  local wireless = {}
+  for name, w in out:gmatch('"([%w%._%-]+)":{"carrier":%a+,"wireless":(%a+)}') do
+    wireless[name] = (w == "true") and "1" or "0"
+  end
+  for mac, port in out:gmatch('{"mac":"([%x:]+)","port":"([%w%._%-]+)"}') do
+    m_fdb({ port = port, mac = string.lower(mac), wireless = wireless[port] or "0" }, 1)
   end
 end
 
@@ -61,6 +98,7 @@ end
 
 local function scrape()
   chip()
+  fdb()
   stations()
 end
 

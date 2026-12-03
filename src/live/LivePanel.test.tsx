@@ -133,3 +133,29 @@ test('without live settings the panel gets the props unchanged', () => {
   expect(inner!.options).toBe(p.options);
   expect(inner!.data).toBe(p.data);
 });
+
+test('graph mode: the whole map comes from the query, and a failure keeps it, marked unknown', () => {
+  const { p, wm } = props([]);
+  const graphWm = { ...wm, nodes: [], links: [], settings: { ...wm.settings, live: { ...wm.settings.live!, mode: 'graph' as const } } };
+  p.options = { weathermap: graphWm };
+  const cols = ['id', 'parent', 'label', 'status', 'x', 'y', 'a_anchor', 'z_anchor', 'a_index', 'link'];
+  const rows = [
+    ['ont@0,0', '', 'ONT', 'online', '0', '0', '', '', '0', ''],
+    ['r@150,0', 'ont@0,0', 'Router', 'online', '150', '0', '4', '3', '0', 'g:r'],
+  ];
+  const frame = toDataFrame({
+    refId: 'devices',
+    fields: [
+      { name: 'Time', type: FieldType.time, values: rows.map(() => NOW) },
+      ...cols.map((c, i) => ({ name: c, type: FieldType.string, values: rows.map((r) => r[i]) })),
+      { name: 'Value', type: FieldType.number, values: rows.map(() => 1) },
+    ],
+  });
+  p.data.series = [traffic, heartbeat(5), frame];
+  const r = render(<LivePanel {...p} />);
+  expect(live().map((n) => n.label)).toEqual(['ONT', 'Router']);
+  expect(inner!.options.weathermap.links.map((l) => l.sides.A.query)).toEqual(['g:r|A']);
+  r.rerender(<LivePanel {...p} data={{ ...p.data, state: LoadingState.Error, series: [] }} />);
+  expect(live().map((n) => n.label)).toEqual(['ONT（unread）', 'Router（unread）']);
+  expect(inner!.options.weathermap.links.map((l) => l.sides.A.query)).toEqual([undefined]);
+});
