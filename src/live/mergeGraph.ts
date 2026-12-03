@@ -182,6 +182,9 @@ export function graphItems(live: LiveSettings, rows: GraphRow[], theme: GrafanaT
     const base = generateBasicLink([parent, node]);
     const query = r.link && r.status === 'online' ? r.link : undefined;
     const parentLabel = String(parent.label ?? '');
+    // A link down to a child: the parent's port is written at the child's end, where it has room
+    // (at the parent all its downward links meet in one spot).
+    const down = r.aAnchor === Anchor.Bottom;
     out.set(r.id, {
       node,
       link: {
@@ -195,7 +198,7 @@ export function graphItems(live: LiveSettings, rows: GraphRow[], theme: GrafanaT
             ...(ltpl.sides?.A ?? {}),
             anchor: r.aAnchor,
             anchorIndex: r.aIndex,
-            portLabel: r.portParent,
+            portLabel: down ? '' : r.portParent,
             directionLabel: `往 ${r.label}`,
             query: query ? `${query}|A` : undefined,
           },
@@ -204,7 +207,7 @@ export function graphItems(live: LiveSettings, rows: GraphRow[], theme: GrafanaT
             ...(ltpl.sides?.Z ?? {}),
             anchor: r.zAnchor,
             anchorIndex: undefined,
-            portLabel: r.portSelf,
+            portLabel: down ? r.portParent : r.portSelf,
             directionLabel: `往 ${parentLabel}`,
             query: query ? `${query}|Z` : undefined,
           },

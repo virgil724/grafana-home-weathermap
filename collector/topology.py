@@ -207,7 +207,7 @@ def stable_tree(state, fresh, readable, need=3):
 # below its parent as a tidy tree. A node's leaves (nothing below them) come first, in rows of at
 # most WRAP; its branches follow to their right. Each chain node owns a column as wide as what hangs
 # below it.
-UNIT, ROW, LEAF_ROW, TOP, LEFT, GAP, WRAP = 150, 230, 150, 130, 110, 40, 3
+UNIT, ROW, LEAF_ROW, TOP, LEFT, GAP, WRAP = 190, 230, 160, 130, 110, 40, 3
 R, L, B, T = 4, 3, 2, 1  # panel anchors
 
 

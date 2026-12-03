@@ -67,8 +67,9 @@ describe('graphItems', () => {
     expect(items.get('ont@110,130')!.link).toBeUndefined();
     const l = items.get('dev:1@410,360')!.link!;
     expect(l.nodes.map((n) => n.id)).toEqual(['r6900@260,130', 'dev:1@410,360']);
-    expect(l.sides.A).toMatchObject({ anchor: Anchor.Bottom, anchorIndex: 1, portLabel: 'L1', query: 'g:dev:1|A' });
-    expect(l.sides.Z).toMatchObject({ anchor: Anchor.Top, query: 'g:dev:1|Z' });
+    // Downward: the parent's port is written at the child's end.
+    expect(l.sides.A).toMatchObject({ anchor: Anchor.Bottom, anchorIndex: 1, portLabel: '', query: 'g:dev:1|A' });
+    expect(l.sides.Z).toMatchObject({ anchor: Anchor.Top, portLabel: 'L1', query: 'g:dev:1|Z' });
     expect(items.get('r6900@260,130')!.link!.sides.Z.portLabel).toBe('W');
   });
 
