@@ -2203,7 +2203,20 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
                         </text>
                       </g>
                     )}
-                    {d.sides.Z.portLabel && !tempNodes[d.target.index]?.isConnection && (
+                    {d.sides.Z.portLabel && !tempNodes[d.target.index]?.isConnection && d.sides.Z.portLabelUpright && (
+                      <text
+                        x={zPosX + d.stroke / 2 + 6}
+                        y={zPosY}
+                        textAnchor="start"
+                        dominantBaseline="central"
+                        fontSize={`${wm.settings.fontSizing.link}px`}
+                        fill={wm.settings.link.label.font}
+                        className={styles.noSelect}
+                      >
+                        {d.sides.Z.portLabel}
+                      </text>
+                    )}
+                    {d.sides.Z.portLabel && !tempNodes[d.target.index]?.isConnection && !d.sides.Z.portLabelUpright && (
                       <g transform={`translate(${zPosX},${zPosY}) rotate(${zAngle})`}>
                         <text
                           x={0}

@@ -147,6 +147,9 @@ export interface LinkSide {
   // further from the line, negative = closer / across). Unset/0 keeps the
   // existing distance, so old maps are unchanged.
   portLabelDistance?: number;
+  // Home Weathermap fork: draw this side's port label level, beside the line,
+  // instead of along it (for vertical lines, where along it reads sideways).
+  portLabelUpright?: boolean;
   // Optional explicit direction label for this side (e.g. "Inbound", "Outbound",
   // "To WAN"). When set, the hover tooltip labels this side's value with it
   // instead of the generic Inbound/Outbound wording.

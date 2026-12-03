@@ -6,7 +6,7 @@ import { liveMap } from './testLive';
 import { graphItems, mergeGraph, parseGraph } from './mergeGraph';
 import { stripDevices } from './mergeDevices';
 
-const COLS = ['id', 'parent', 'label', 'icon', 'status', 'x', 'y', 'a_anchor', 'z_anchor', 'a_index', 'port_parent', 'port_self', 'link'];
+const COLS = ['id', 'parent', 'label', 'icon', 'status', 'x', 'y', 'a_anchor', 'z_anchor', 'a_index', 'port_parent', 'port_self', 'link', 'via'];
 
 function graphFrame(rows: Array<Partial<Record<string, string>>>) {
   return toDataFrame({
@@ -68,16 +68,31 @@ describe('graphItems', () => {
     const l = items.get('dev:1@410,360')!.link!;
     expect(l.nodes.map((n) => n.id)).toEqual(['r6900@260,130', 'dev:1@410,360']);
     // Downward: the parent's port is written at the child's end.
-    expect(l.sides.A).toMatchObject({ anchor: Anchor.Bottom, anchorIndex: 1, portLabel: '', query: 'g:dev:1|A' });
-    expect(l.sides.Z).toMatchObject({ anchor: Anchor.Top, portLabel: 'L1', query: 'g:dev:1|Z' });
+    expect(l.sides.A).toMatchObject({ anchor: Anchor.Bottom, anchorIndex: 0, portLabel: '', query: 'g:dev:1|A' });
+    expect(l.sides.Z).toMatchObject({ anchor: Anchor.Top, portLabel: 'L1', portLabelUpright: true, query: 'g:dev:1|Z' });
     expect(items.get('r6900@260,130')!.link!.sides.Z.portLabel).toBe('W');
   });
 
   test('anchors count their links', () => {
     const r = items.get('r6900@260,130')!.node;
-    expect(r.anchors[Anchor.Bottom].numLinks).toBe(2);
+    // Links down share one point: the bus starts there.
+    expect(r.anchors[Anchor.Bottom].numLinks).toBe(1);
     expect(r.anchors[Anchor.Left].numLinks).toBe(1);
     expect(items.get('ont@110,130')!.node.anchors[Anchor.Right].numLinks).toBe(1);
+  });
+
+  test('a bus link bends where the collector says, with its labels on the last piece', () => {
+    const bent = parseGraph(
+      [graphFrame([ROOT, ROUTER, { ...DEV(1), via: '260,210;410,210' }, { ...DEV(2), via: '1,x' }])],
+      'devices'
+    )!;
+    expect(bent[2].via).toEqual([{ x: 260, y: 210 }, { x: 410, y: 210 }]);
+    expect(bent[3].via).toEqual([]); // malformed: straight
+    const l = graphItems(live, bent, theme).get('dev:1@410,360')!.link!;
+    expect(l.waypoints).toEqual([{ x: 260, y: 210 }, { x: 410, y: 210 }]);
+    // Path 260,165 -> 260,210 -> 410,210 -> 410,325: 45 + 150 + 115 = 310; drop 115.
+    expect(l.sides.A.labelOffset).toBeCloseTo((200 * (310 - 115 * 0.78)) / 310);
+    expect(l.sides.Z.labelOffset).toBeCloseTo((200 * 115 * 0.42) / 310);
   });
 
   test('a node that is not online shows why and gets no traffic', () => {

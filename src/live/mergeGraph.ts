@@ -7,7 +7,7 @@
 //
 // Pure functions, no React: LivePanel.tsx keeps the state.
 import { DataFrame, GrafanaTheme2 } from '@grafana/data';
-import { Anchor, Link, LiveSettings, Node, Weathermap } from '../types';
+import { Anchor, Link, LiveSettings, Node, Position, Weathermap } from '../types';
 import { generateBasicLink, generateBasicNode } from '../utils';
 import { DeviceStatus } from './mergeDevices';
 
@@ -25,6 +25,8 @@ export interface GraphRow {
   portParent: string;
   portSelf: string;
   link: string;
+  /** Bends of the link from the parent; none: a straight line. */
+  via: Position[];
 }
 
 const STATUSES: DeviceStatus[] = ['online', 'offline', 'unknown'];
@@ -36,6 +38,19 @@ function anchorOf(v: unknown): Anchor | undefined {
   }
   const n = Number(v);
   return ANCHORS.includes(n) ? (n as Anchor) : undefined;
+}
+
+/** "x,y;x,y" -> points; anything malformed gives no bends (a straight line). */
+function parseVia(v: unknown): Position[] {
+  const s = String(v ?? '').trim();
+  if (!s) {
+    return [];
+  }
+  const pts = s.split(';').map((p) => p.split(',').map(Number));
+  if (pts.some((p) => p.length !== 2 || !p.every(Number.isFinite))) {
+    return [];
+  }
+  return pts.map(([x, y]) => ({ x, y }));
 }
 
 function column(frame: DataFrame, name: string): unknown[] | undefined {
@@ -57,8 +72,8 @@ export function parseGraph(series: DataFrame[], refId: string): GraphRow[] | nul
   const seen = new Set<string>();
   for (const frame of frames) {
     const col = (n: string) => column(frame, n);
-    const [id, parent, label, icon, status, x, y, aa, za, ai, pp, ps, link] = [
-      'id', 'parent', 'label', 'icon', 'status', 'x', 'y', 'a_anchor', 'z_anchor', 'a_index', 'port_parent', 'port_self', 'link',
+    const [id, parent, label, icon, status, x, y, aa, za, ai, pp, ps, link, via] = [
+      'id', 'parent', 'label', 'icon', 'status', 'x', 'y', 'a_anchor', 'z_anchor', 'a_index', 'port_parent', 'port_self', 'link', 'via',
     ].map(col);
     if (!id) {
       continue;
@@ -78,6 +93,7 @@ export function parseGraph(series: DataFrame[], refId: string): GraphRow[] | nul
         portParent: String(pp?.[i] ?? ''),
         portSelf: String(ps?.[i] ?? ''),
         link: String(link?.[i] ?? ''),
+        via: parseVia(via?.[i]),
       };
       if (!r.id || seen.has(r.id) || !STATUSES.includes(r.status) || !Number.isFinite(r.x) || !Number.isFinite(r.y)) {
         continue;
@@ -136,10 +152,14 @@ export function graphItems(live: LiveSettings, rows: GraphRow[], theme: GrafanaT
   };
   for (const r of rows) {
     if (r.parent && r.aAnchor !== undefined && r.zAnchor !== undefined) {
-      bump(r.parent, r.aAnchor);
+      // Links down all leave from the middle of the parent's bottom (the bus starts there).
+      if (r.aAnchor !== Anchor.Bottom || !counts.get(r.parent)?.[Anchor.Bottom]) {
+        bump(r.parent, r.aAnchor);
+      }
       bump(r.id, r.zAnchor);
     }
   }
+  const byId = new Map(rows.map((r) => [r.id, r]));
   const tpl = live.nodeTemplate ?? {};
   const ltpl = live.linkTemplate ?? {};
   const nodes = new Map<string, Node>();
@@ -185,6 +205,23 @@ export function graphItems(live: LiveSettings, rows: GraphRow[], theme: GrafanaT
     // A link down to a child: the parent's port is written at the child's end, where it has room
     // (at the parent all its downward links meet in one spot).
     const down = r.aAnchor === Anchor.Bottom;
+    // Down a bus: both traffic labels go on the last, vertical piece, which is this link's alone.
+    let labelA: number | undefined;
+    let labelZ: number | undefined;
+    const up = byId.get(r.parent);
+    if (down && up) {
+      const pts = [{ x: up.x, y: up.y + NODE_HALF }, ...r.via, { x: r.x, y: r.y - NODE_HALF }];
+      let total = 0;
+      for (let i = 1; i < pts.length; i++) {
+        total += Math.abs(pts[i].x - pts[i - 1].x) + Math.abs(pts[i].y - pts[i - 1].y);
+      }
+      const drop = pts[pts.length - 1].y - pts[pts.length - 2].y;
+      if (total > 0 && drop > 0) {
+        // labelOffset is twice the percentage along the line (A from A, Z from Z).
+        labelA = (200 * (total - drop * 0.78)) / total;
+        labelZ = (200 * (drop * 0.42)) / total;
+      }
+    }
     out.set(r.id, {
       node,
       link: {
@@ -192,12 +229,14 @@ export function graphItems(live: LiveSettings, rows: GraphRow[], theme: GrafanaT
         ...ltpl,
         id: `${r.id}~link`,
         nodes: [parent, node],
+        ...(r.via.length > 0 ? { waypoints: r.via, cornerRadius: 10 } : {}),
         sides: {
           A: {
             ...base.sides.A,
             ...(ltpl.sides?.A ?? {}),
             anchor: r.aAnchor,
-            anchorIndex: r.aIndex,
+            anchorIndex: down ? 0 : r.aIndex,
+            ...(labelA !== undefined ? { labelOffset: labelA } : {}),
             portLabel: down ? '' : r.portParent,
             directionLabel: `往 ${r.label}`,
             query: query ? `${query}|A` : undefined,
@@ -208,6 +247,8 @@ export function graphItems(live: LiveSettings, rows: GraphRow[], theme: GrafanaT
             anchor: r.zAnchor,
             anchorIndex: undefined,
             portLabel: down ? r.portParent : r.portSelf,
+            portLabelUpright: down,
+            ...(labelZ !== undefined ? { labelOffset: labelZ } : {}),
             directionLabel: `往 ${parentLabel}`,
             query: query ? `${query}|Z` : undefined,
           },
@@ -260,3 +301,5 @@ export function mergeGraph(wm: Weathermap, items: Map<string, Shown>, leaving: S
 }
 
 const FIT_MARGIN = 130;
+// About half a node's height: where a vertical link meets the node.
+const NODE_HALF = 35;

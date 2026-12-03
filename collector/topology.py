@@ -207,15 +207,22 @@ def stable_tree(state, fresh, readable, need=3):
 # below its parent as a tidy tree. A node's leaves (nothing below them) come first, in rows of at
 # most WRAP; its branches follow to their right. Each chain node owns a column as wide as what hangs
 # below it.
-UNIT, ROW, LEAF_ROW, TOP, LEFT, GAP, WRAP = 190, 230, 160, 130, 110, 40, 3
+#
+# Links down are drawn at right angles, like a bus: from the parent straight down to a bus line BUS
+# below it, along the bus, then straight down into the child. The last, vertical piece is the
+# child's alone, so its labels never meet another link's. A child in a later row of leaves is
+# reached along a lane in the gap left of the parent's column, then a bus of its own just above
+# that row.
+UNIT, ROW, LEAF_ROW, TOP, LEFT, GAP, WRAP = 190, 270, 250, 130, 110, 40, 3
+BUS, ROW_BUS = 80, 70  # below the parent; below the row of leaves above
 R, L, B, T = 4, 3, 2, 1  # panel anchors
 
 
 def layout(items, root):
-    """items: {key: {"parent", "kind", "order"}} -> {key: (x, y, a_anchor, z_anchor, a_index)}.
+    """items: {key: {"parent", "kind", "order"}} -> {key: (x, y, a_anchor, z_anchor, a_index, via)}.
 
     a_* are anchors of the link from the parent (A) to the node (Z); a_index orders a parent's
-    links on one anchor. Same input, same output.
+    links on one anchor; via is the bends of that link, [(x, y), ...]. Same input, same output.
     """
     kids = {}
     for k, it in items.items():
@@ -247,17 +254,30 @@ def layout(items, root):
         leaves, branches = split(k)
         return max(1, min(len(leaves), WRAP) + sum(width(c) for c in branches))
 
-    out = {}
+    out, via = {}, {}
 
     def place(k, left, y):
         w = width(k)
-        out[k] = [left + (w - 1) * UNIT / 2, y]
+        px = left + (w - 1) * UNIT / 2
+        out[k] = [px, y]
+        bus = y + BUS
+        lane = left - UNIT / 2
         leaves, branches = split(k)
         for i, c in enumerate(leaves):
-            out[c] = [left + (i % WRAP) * UNIT, y + ROW + (i // WRAP) * LEAF_ROW]
+            row = i // WRAP
+            cx = left + (i % WRAP) * UNIT
+            cy = y + ROW + row * LEAF_ROW
+            out[c] = [cx, cy]
+            if row == 0:
+                via[c] = [] if cx == px else [(px, bus), (cx, bus)]
+            else:
+                rb = cy - LEAF_ROW + ROW_BUS
+                via[c] = [(px, bus), (lane, bus), (lane, rb), (cx, rb)]
         cl = left + min(len(leaves), WRAP) * UNIT
         for c in branches:
             place(c, cl, y + ROW)
+            cx = out[c][0]
+            via[c] = [] if cx == px else [(px, bus), (cx, bus)]
             cl += width(c) * UNIT
 
     left = LEFT
@@ -268,9 +288,10 @@ def layout(items, root):
     for k, (x, y) in out.items():
         p = items[k]["parent"]
         if p is None:
-            result[k] = (round(x), round(y), None, None, 0)
+            result[k] = (round(x), round(y), None, None, 0, [])
         elif k in in_chain:
-            result[k] = (round(x), round(y), R, L, 0)
+            result[k] = (round(x), round(y), R, L, 0, [])
         else:
-            result[k] = (round(x), round(y), B, T, below(p).index(k))
+            pts = [(round(a), round(b)) for a, b in via.get(k, [])]
+            result[k] = (round(x), round(y), B, T, below(p).index(k), pts)
     return result

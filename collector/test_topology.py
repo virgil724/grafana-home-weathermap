@@ -227,6 +227,27 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(len(rows), 3)  # 3 + 3 + 1
         self.assertEqual(rows[1] - rows[0], tp.LEAF_ROW)
 
+    def test_links_down_bend_at_right_angles(self):
+        items = self.items()
+        for i in range(5):
+            items[f"leaf{i}"] = {"parent": "pc", "kind": "device", "order": i}
+        a = tp.layout(items, "ont")
+        for k, (x, y, aa, za, ai, via) in a.items():
+            p = items[k]["parent"]
+            if aa != tp.B:
+                self.assertEqual(via, [])
+                continue
+            px, py = a[p][:2]
+            pts = [(px, py), *via, (x, y)]
+            # Each piece is straight across or straight down, and the last goes down into the node.
+            for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
+                self.assertTrue(x1 == x2 or y1 == y2, (k, pts))
+            self.assertEqual(pts[-2][0], x, k)
+            self.assertLess(pts[-2][1], y, k)
+        # A second-row leaf goes round the first row, not through it.
+        lane = a["leaf3"][5][1][0]
+        self.assertLess(lane, min(a[f"leaf{i}"][0] for i in range(3)))
+
     def test_columns_do_not_overlap(self):
         a = tp.layout(self.items(), "ont")
         rows = {}

@@ -115,6 +115,8 @@ class GraphTest(unittest.TestCase):
         self.assertIn('link="g:rbr20"', line)
         x, y = layout["rbr20"][:2]
         self.assertIn(f'id="rbr20@{x},{y}"', line)
+        self.assertIn('attached="R6900"', line)
+        self.assertIn('via=""', line)  # in the chain: straight
 
 
 class ReadTest(unittest.TestCase):

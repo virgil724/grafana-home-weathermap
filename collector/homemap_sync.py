@@ -10,7 +10,9 @@ Standard library only.
 
 With "infra" in the config it also draws the whole map from the switches' MAC tables (graph.py):
   home_map_node_info{id,key,parent,label,icon,kind,status,x,y,a_anchor,z_anchor,a_index,
-                     port_parent,port_self,link,mac,band,signal} 1
+                     port_parent,port_self,link,mac,band,signal,via,attached} 1
+  via: the bends of the link from the parent, "x,y;x,y" (none: a straight line)
+  attached: the parent's label (for tables)
   home_map_flow_bps{link="g:<key>",dir}  traffic of each of its links (A: parent -> node)
 
 Environment: PROM_URL, CONFIG (JSON file), STATE (JSON file), PORT (default 9102),
@@ -175,7 +177,7 @@ def render_graph(items, layout, links, flows):
     out = ["# TYPE home_map_node_info gauge"]
     for k in sorted(items):
         it = items[k]
-        x, y, a_anchor, z_anchor, a_index = layout[k]
+        x, y, a_anchor, z_anchor, a_index, via = layout[k]
         has = bool(links.get(k)) and it["status"] == "online"
         sig = it.get("signal")
         out.append("home_map_node_info" + labels(
@@ -183,7 +185,9 @@ def render_graph(items, layout, links, flows):
             kind=it["kind"], status=it["status"], x=x, y=y, a_anchor="" if a_anchor is None else a_anchor,
             z_anchor="" if z_anchor is None else z_anchor, a_index=a_index, port_parent=it.get("port_parent", ""),
             port_self=it.get("port_self", ""), link=f"g:{k}" if has else "", mac=it.get("mac", ""),
-            band=it.get("band", ""), signal="" if sig is None else sig) + " 1")  # fmt: skip
+            band=it.get("band", ""), signal="" if sig is None else sig,
+            via=";".join(f"{a},{b}" for a, b in via),
+            attached=items.get(it["parent"], {}).get("label", "")) + " 1")  # fmt: skip
     out.append("# TYPE home_map_flow_bps gauge")
     for (k, d), v in sorted(flows.items()):
         if items.get(k, {}).get("status") == "online":
