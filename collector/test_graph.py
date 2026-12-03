@@ -131,7 +131,9 @@ class ReadTest(unittest.TestCase):
             "homemap_lldp_neighbor_info": [
                 ({"ap": "r6900", "port": "port3", "chassis": tt.RBR.upper(), "name": "RBR20", "remote_port": "wan"}, 1),
                 ({"ap": "rbs20", "port": "lan1", "chassis": tt.FLX, "name": "", "remote_port": ""}, 1)],  # unreadable
-            "homemap_station_signal_dbm": [({"ap": "r6900", "mac": tt.W_R69, "band": "2g"}, -70)],
+            "homemap_station_signal_dbm": [({"ap": "r6900", "mac": tt.W_R69, "band": "2g"}, -70),
+                                           ({"ap": "r6900", "mac": tt.mac(40), "band": "5g"}, -60),
+                                           ({"ap": "rbs20b", "mac": tt.mac(41), "band": "5g"}, -50)],
             "homemap_station_inactive_milliseconds": [],
             'unpoller_device_info{name="Flex"}': [({"mac": tt.FLX}, 1)],
             'up{job="unpoller"} == 1': [({}, 1)],
@@ -142,11 +144,15 @@ class ReadTest(unittest.TestCase):
             'pve_guest_info{template="0"}': [({"pve": "pve2", "id": "qemu/211", "name": "k3s"}, 1),
                                              ({"pve": "pve2", "id": "qemu/9", "name": "off"}, 1)],
         }
-        cfg = {**CFG, "readable": {"r6900": 'up{ap="r6900"}', "rbs20": 'up{ap="rbs20"}'}}
+        rows['up{ap="rbs20b"}'] = [({}, 1)]
+        cfg = {**CFG, "readable": {"r6900": 'up{ap="r6900"}', "rbs20": 'up{ap="rbs20"}', "rbs20b": 'up{ap="rbs20b"}'}}
         views, wifi, names, guests = graph.read(lambda q: rows[q], cfg)
         self.assertIsNone(views["rbs20"])
-        self.assertEqual(views["r6900"]["ports"], {"port1": {tt.D1}, "wl": {tt.W_R69}})  # multicast dropped
+        # Every station of the router's radios is on its "wl" port, not only the first.
+        self.assertEqual(views["r6900"]["ports"], {"port1": {tt.D1}, "wl": {tt.W_R69, tt.mac(40)}})  # multicast dropped
         self.assertEqual(views["r6900"]["wireless"], {"wl"})
+        # An AP (not the root) whose bridge table misses a station: still Wi-Fi.
+        self.assertEqual((views["rbs20b"]["ports"], views["rbs20b"]["wireless"]), ({"wl": {tt.mac(41)}}, {"wl"}))
         self.assertEqual(views["r6900"]["self"], {tt.R69})
         self.assertEqual(views["flex"], {"self": {tt.FLX}, "ports": {"3": {tt.RBS}}, "wireless": set(), "uplink": "2"})
         self.assertEqual(names, {tt.D1: "printer"})

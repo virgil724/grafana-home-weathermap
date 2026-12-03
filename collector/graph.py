@@ -58,13 +58,14 @@ def read(query, cfg, rb=None, flex_lldp=None):
         for lab, val in query(metric):
             key = (lab.get("ap", ""), lab.get("mac", "").lower())
             wifi.setdefault(key, {"band": lab.get("band", "")})[field] = val
-    # The router's own radios are not in its switch table: they are its "wl" port.
+    # A station a radio lists but the switch table does not is on the AP's "wl" port, a wireless
+    # one: the router's radios are never in its switch table, and an AP's bridge table can miss a
+    # station (seen on an OpenWrt AP's 5 GHz radio).
     for (ap, mac), _ in wifi.items():
         v = views.get(ap)
-        if v is not None and "wl" not in v["wireless"] and not any(mac in ms for ms in v["ports"].values()):
+        if v is not None and not any(mac in ms for ms in v["ports"].values()):
             v["ports"].setdefault("wl", set()).add(mac)
-            if ap == next(k for k, c in cfg["infra"].items() if c.get("root")):
-                v["wireless"].add("wl")
+            v["wireless"].add("wl")
     # Flex Mini: UnPoller lists the devices on each port but none on its uplink.
     fx = cfg.get("flex")
     if fx:
