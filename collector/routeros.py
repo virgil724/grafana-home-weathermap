@@ -106,4 +106,11 @@ def rb_view(api, uplink):
         m, h = lease.get("mac-address", "").lower(), lease.get("host-name", "")
         if m and h:
             names[m] = h
-    return {"self": self_macs, "ports": ports, "wireless": set(), "uplink": uplink}, names
+    # Discovery neighbours (LLDP, MNDP, CDP). "interface" is the port, then the bridge it is in.
+    lldp = {}
+    for n in api.print("/ip/neighbor", ["interface", "mac-address", "identity", "interface-name"]):
+        port = n.get("interface", "").split(",")[0]
+        if port:
+            lldp.setdefault(port, []).append({"chassis": n.get("mac-address", "").lower(), "name": n.get("identity", ""),
+                                              "port": n.get("interface-name", "")})  # fmt: skip
+    return {"self": self_macs, "ports": ports, "wireless": set(), "uplink": uplink, "lldp": lldp}, names

@@ -96,10 +96,54 @@ local function stations()
   u:close()
 end
 
+-- Direct neighbours that speak LLDP (when lldpd is installed): who is on each port. The exporter
+-- does not escape label values and these come off the wire, so only plain characters are kept.
+local function clean(s)
+  return ((s or ""):gsub("[^%w%._:/@ %-]", "")):sub(1, 64)
+end
+
+local function lldp()
+  local f = io.popen("lldpcli -f keyvalue show neighbors 2>/dev/null")
+  if not f then
+    return
+  end
+  local out = f:read("*a") or ""
+  f:close()
+  local m = metric("homemap_lldp_neighbor_info", "gauge")
+  local cur
+  local function emit()
+    if cur and (cur.chassis ~= "" or cur.name ~= "") then
+      m({ port = cur.port, chassis = cur.chassis, name = cur.name, remote_port = cur.rport }, 1)
+    end
+  end
+  for line in out:gmatch("[^\n]+") do
+    -- lldp.<port>.<key>=<value>; a port name may hold dots, the keys we use are fixed.
+    local port = line:match("^lldp%.(.+)%.via=")
+    if port then
+      emit()
+      cur = { port = clean(port), chassis = "", name = "", rport = "" }
+    elseif cur then
+      local key, val = line:match("^lldp%..+%.(chassis%.[%w]+)=(.*)$")
+      if not key then
+        key, val = line:match("^lldp%..+%.(port%.[%w]+)=(.*)$")
+      end
+      if key == "chassis.mac" then
+        cur.chassis = string.lower(clean(val))
+      elseif key == "chassis.name" then
+        cur.name = clean(val)
+      elseif key == "port.ifname" or key == "port.local" then
+        cur.rport = clean(val)  -- a port ID that is a MAC names no port: left out
+      end
+    end
+  end
+  emit()
+end
+
 local function scrape()
   chip()
   fdb()
   stations()
+  lldp()
 end
 
 return { scrape = scrape }

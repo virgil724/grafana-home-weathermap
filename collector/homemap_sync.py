@@ -8,7 +8,8 @@ devices.py; and serves for the Home Weathermap panel:
   home_map_flow_bps{link,dir}            traffic of each device link (A: AP -> device)
 Standard library only.
 
-With "infra" in the config it also draws the whole map from the switches' MAC tables (graph.py):
+With "infra" in the config it also draws the whole map from the switches' MAC tables and LLDP
+neighbours (graph.py; the RB5009 over its API, the Flex from the UniFi controller with "unifi"):
   home_map_node_info{id,key,parent,label,icon,kind,status,x,y,a_anchor,z_anchor,a_index,
                      port_parent,port_self,link,mac,band,signal,via,attached} 1
   via: the bends of the link from the parent, "x,y;x,y" (none: a straight line)
@@ -35,6 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import graph  # noqa: E402
 import routeros  # noqa: E402
+import unifi  # noqa: E402
 from devices import assign_slots, update, view  # noqa: E402
 
 
@@ -162,8 +164,33 @@ def read_rb(cfg):
         return None
 
 
-def graph_step(state, query, cfg, now, rb):
-    views, wifi, names, guests = graph.read(query, cfg, rb)
+class FlexLldp:
+    """The Flex's LLDP table and uplink from the UniFi controller, read at most once a minute (the
+    controller refreshes it about that often). None when not configured or not readable."""
+
+    def __init__(self, cfg, every=60):
+        self.cfg, self.every, self.at, self.last, self.ctl = cfg.get("unifi"), every, 0.0, None, None
+
+    def __call__(self, cfg, now):
+        fx = cfg.get("flex")
+        if not self.cfg or not fx:
+            return None
+        if now - self.at < self.every:
+            return self.last
+        self.at = now
+        try:
+            if self.ctl is None:
+                pw = pathlib.Path(self.cfg["password_file"]).read_text(encoding="utf-8").strip()
+                self.ctl = unifi.Controller(self.cfg["url"], self.cfg["user"], pw, self.cfg.get("site", "default"), timeout=8)
+            self.last = unifi.switch_lldp(self.ctl.devices(), fx["name"])
+        except Exception as e:  # unreachable or refused: fall back to UnPoller's guess
+            print(time.strftime("%H:%M:%S"), "unifi failed:", e, flush=True)
+            self.last = None
+        return self.last
+
+
+def graph_step(state, query, cfg, now, rb, flex_lldp=None):
+    views, wifi, names, guests = graph.read(query, cfg, rb, flex_lldp)
     state, items, layout, links = graph.step(state, views, wifi, names, guests, cfg, now)
     rates = {}
     for key, q in graph.rate_queries(cfg).items():
@@ -207,6 +234,7 @@ def main():
     query = lambda q: prom_query(env["PROM_URL"], q)  # noqa: E731
     lock = threading.Lock()
     current = {"text": None}
+    flex_lldp = FlexLldp(cfg)
 
     def loop():
         nonlocal state, gstate
@@ -216,7 +244,7 @@ def main():
                 state, devs, rates = step(state, query, cfg, now)
                 text = render(devs, rates, now, cfg)
                 if cfg.get("infra"):
-                    gstate, items, layout, links, flows = graph_step(gstate, query, cfg, now, read_rb(cfg))
+                    gstate, items, layout, links, flows = graph_step(gstate, query, cfg, now, read_rb(cfg), flex_lldp(cfg, now))
                     text += render_graph(items, layout, links, flows)
                 with lock:
                     current["text"] = text

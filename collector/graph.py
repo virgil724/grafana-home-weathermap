@@ -7,6 +7,8 @@ Config keys used here (sync.json):
                   "pve", "counters": "chip" | "mktxp" | "unpoller"}}
   "flex": {"key": "flex", "name": "<UniFi device name>"}
   "routeros": {"key": "rb5009", "host": "...", "credentials": "<file with username:/password: lines>"}
+  "unifi": {"url": "https://...:8443", "user": "...", "password_file": "...", "site": "default"}
+  infra[key]["lldp"]: the name it sends over LLDP, when that is neither its key nor its label
   "attach_slots": {"wifi": 4, "port": 3, "node": 4, "vm": 6}
 """
 
@@ -24,9 +26,10 @@ FAMILIES = {
 PREFER = {"chip": 0, "mktxp": 1, "station": 1, "pve": 1, "unpoller": 2}
 
 
-def read(query, cfg, rb=None):
+def read(query, cfg, rb=None, flex_lldp=None):
     """Views for topology.py, Wi-Fi details, names and guests, from Prometheus (and `rb`: the
-    RB5009's (view, names) or None when it could not be read)."""
+    RB5009's (view, names) or None when it could not be read; `flex_lldp`: the Flex's LLDP table
+    and uplink from the UniFi controller, {"lldp": {...}, "uplink": port or None}, or None)."""
     readable = {}
     for ap, q in cfg["readable"].items():
         rows = query(q)
@@ -45,6 +48,11 @@ def read(query, cfg, rb=None):
         v = views.get(lab.get("ap"))
         if v is not None:
             v["self"].add(lab.get("mac", "").lower())
+    for lab, _ in query("homemap_lldp_neighbor_info"):
+        v = views.get(lab.get("ap"))
+        if v is not None:
+            v.setdefault("lldp", {}).setdefault(lab.get("port", ""), []).append(
+                {"chassis": lab.get("chassis", "").lower(), "name": lab.get("name", ""), "port": lab.get("remote_port", "")})
     wifi = {}
     for metric, field in (("homemap_station_signal_dbm", "signal"), ("homemap_station_inactive_milliseconds", "idle")):
         for lab, val in query(metric):
@@ -69,6 +77,9 @@ def read(query, cfg, rb=None):
             up = {lab.get("port_num") for lab, val in query(f'unpoller_device_port_port_speed_bps{{name="{name}"}}') if val > 0}
             free = sorted(up - set(v["ports"]))
             v["uplink"] = free[0] if len(free) == 1 else None
+            if flex_lldp:  # the controller knows its uplink; better than guessing from the free port
+                v["lldp"] = flex_lldp["lldp"]
+                v["uplink"] = flex_lldp.get("uplink") or v["uplink"]
             views[fx["key"]] = v
         else:
             views[fx["key"]] = None

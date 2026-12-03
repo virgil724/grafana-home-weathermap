@@ -54,6 +54,9 @@ class RouterOsTest(unittest.TestCase):
             sentence("!re", "=mac-address=02:00:00:00:00:0A", "=host-name=pc")
             + sentence("!re", "=mac-address=02:00:00:00:00:0C")
             + sentence("!done"),
+            sentence("!re", "=interface=ether2,Bridge-Lan", "=mac-address=02:00:00:00:00:0C", "=identity=pve.example.org",
+                     "=interface-name=eno1")
+            + sentence("!done"),
         ]
         sock = FakeSock(replies)
         with mock.patch.object(ros.socket, "create_connection", return_value=sock):
@@ -63,6 +66,7 @@ class RouterOsTest(unittest.TestCase):
         self.assertEqual(view["self"], {"02:00:00:00:00:01", "02:00:00:00:00:02"})
         self.assertEqual(view["uplink"], "ether1-Wan")
         self.assertEqual(names, {"02:00:00:00:00:0a": "pc"})
+        self.assertEqual(view["lldp"], {"ether2": [{"chassis": "02:00:00:00:00:0c", "name": "pve.example.org", "port": "eno1"}]})
         # Only print commands after the login.
         self.assertIn(b"/interface/bridge/host/print", sock.sent[1])
         self.assertTrue(all(b"/print" in s for s in sock.sent[1:]))

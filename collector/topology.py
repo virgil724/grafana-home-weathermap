@@ -6,12 +6,16 @@ infra: {key: {"label", "icon", "kind", "macs": [...], "ports": {port: label}, "u
   drawn; the guests come from pve-exporter), "hub" (an AP or switch we cannot read: what is behind
   it is drawn under it), "device", "ont" (drawn on the root's WAN port).
 views: {key: None (could not be read) or {"self": {mac}, "ports": {port: {mac}}, "wireless": {port},
-              "uplink": port or None}}
+              "uplink": port or None, "lldp": {port: [{"chassis": mac, "name": str, "port": str}]}}}
 
-A switch's uplink is its configured one, else the one its view names, else the port where it sees
-the most of the switches above it. MACs are found top-down from the root: at each switch, follow the
-port the MAC was learned on. A switch further down may still list a MAC that moved away (its
-table ages out after minutes); the switches above learn a move at once, so the walk trusts them.
+LLDP, where a device speaks it, says who is directly on a port (and on which port of theirs); it
+wins over what the MAC tables suggest. A port that hears more than one of ours is a shared segment
+(something in between forwards LLDP, as the R6900's switch does) and is not used.
+A switch's uplink is its configured one, else the port where LLDP hears a node already placed, else
+the one its view names, else the port where it sees the most of the switches above it. MACs are found
+top-down from the root: at each switch, follow the port the MAC was learned on. A switch further down
+may still list a MAC that moved away (its table ages out after minutes); the switches above learn a
+move at once, so the walk trusts them.
 """
 
 import re
@@ -38,16 +42,67 @@ class Tree:
                 self.owner[m.lower()] = k
             for m in (views.get(k) or {}).get("self", ()):
                 self.owner[m] = k
+        self.lldp = self._lldp_links()
         self.nodes = {self.root: {"parent": None, "port": None, "uplink": infra[self.root].get("wan")}}
         self._grow()
 
     def macs_of(self, k):
         return {m for m, o in self.owner.items() if o == k}
 
+    def _lldp_who(self, n):
+        """Which of ours an LLDP neighbour is: by its chassis MAC, else by its name (up to the first
+        dot) against the config's "lldp", the key or the label."""
+        k = self.owner.get((n.get("chassis") or "").lower())
+        if k:
+            return k
+        name = (n.get("name") or "").split(".")[0].lower()
+        for c, cfg in self.infra.items():
+            if name and name in {str(x).lower() for x in (cfg.get("lldp"), c, cfg.get("label")) if x}:
+                return c
+        return None
+
+    def _lldp_links(self):
+        """{(key, port): (other key, its port or None)}: the direct neighbours LLDP heard, from both
+        ends' reports. Ports that hear several of ours, or are named by two, are left out."""
+        heard = {}
+        for a, v in self.views.items():
+            for p, ns in ((v or {}).get("lldp") or {}).items():
+                for n in ns:
+                    b = self._lldp_who(n)
+                    q = n.get("port") or None
+                    if q and re.fullmatch(r"[0-9a-f]{2}([:-][0-9a-f]{2}){5}", q.lower()):
+                        q = None  # a port ID that is a MAC names no port
+                    if b and b != a and self.infra.get(b, {}).get("kind") != "ont":
+                        heard.setdefault((a, p), {})[b] = q
+        links = {}
+        for (a, p), bs in heard.items():
+            if len(bs) == 1:
+                ((b, q),) = bs.items()
+                links.setdefault((a, p), set()).add((b, q))
+                if q is not None:
+                    links.setdefault((b, q), set()).add((a, p))
+        out = {}
+        for ap, ends in links.items():
+            if len({b for b, _ in ends}) == 1:
+                b = next(iter(ends))[0]
+                out[ap] = (b, next((q for e, q in sorted(ends, key=str) if q is not None), None))
+        return out
+
+    def lldp_at(self, s, p):
+        """The one of ours LLDP says is directly on port p of s, or None."""
+        return (self.lldp.get((s, p)) or (None,))[0]
+
+    def _lldp_uplink(self, k):
+        ports = {p for (a, p), (b, _) in self.lldp.items() if a == k and b in self.nodes and b != k}
+        return next(iter(ports)) if len(ports) == 1 else None
+
     def uplink_of(self, k):
         c, v = self.infra.get(k, {}), self.views.get(k)
-        if c.get("uplink") or not v:
-            return c.get("uplink")
+        if c.get("uplink"):
+            return c["uplink"]
+        lldp = self._lldp_uplink(k)
+        if lldp is not None or not v:
+            return lldp
         if v.get("uplink"):
             return v["uplink"]
         above = set().union(*(self.macs_of(a) for a in self.nodes))
@@ -63,20 +118,41 @@ class Tree:
         return {p: ms for p, ms in v["ports"].items() if p not in skip}
 
     def _sees_below(self, i, c):
-        """Whether switch i lists c on one of its downstream ports."""
+        """Whether switch i lists c on one of its downstream ports, or LLDP hears c on one."""
+        up = self.uplink_of(i)
+        # Which way an LLDP link points is only known once i's uplink is.
+        if up is not None and any(b == c and p not in (up, self.infra.get(i, {}).get("wan")) for (a, p), (b, _) in self.lldp.items() if a == i):
+            return True
         ms = self.macs_of(c)
-        return any(ms & s for s in self.downstream(i, self.uplink_of(i)).values())
+        return any(ms & s for s in self.downstream(i, up).values())
 
     def _grow(self):
         """Breadth first from the root. On each port, what is behind it is what the switch lists there
         plus what the switches behind it list below them: a switch that forwards in hardware (the
         OpenWrt APs, DSA) only learns part of the MACs in software, so one table alone is not enough.
-        The direct children are the ones no other switch behind that port lists below itself."""
-        queue = [self.root]
-        while queue:
+        The direct children are the ones no other switch behind that port lists below itself.
+        Where LLDP names the one on the port, that one alone is the direct child; the others the
+        tables put next to it are behind it, and hang from it if nothing further down claims them."""
+        queue, later = [self.root], {}
+        while queue or later:
+            if not queue:  # what LLDP pushed behind a node and nothing below it took
+                c, par = later.popitem()
+                if c not in self.nodes:
+                    self.nodes[c] = {"parent": par, "port": None, "uplink": None}
+                    self.nodes[c]["uplink"] = self.uplink_of(c)
+                    queue.append(c)
+                continue
             s = queue.pop(0)
-            for p, ms in sorted(self.downstream(s).items(), key=lambda x: natural(x[0])):
+            ports = self.downstream(s)
+            for (a, p), _ in self.lldp.items():  # a port LLDP hears someone on, even if its table is empty
+                if a == s and p not in ports and p not in (self.nodes[s]["uplink"], self.infra.get(s, {}).get("wan")):
+                    ports[p] = set()
+            for p, ms in sorted(ports.items(), key=lambda x: natural(x[0])):
                 behind = self._owners(ms) - set(self.nodes) - {s}
+                lk = self.lldp_at(s, p)
+                lk = lk if lk and lk not in self.nodes else None
+                if lk:
+                    behind.add(lk)
                 placed_macs = set().union(*(self.macs_of(a) for a in self.nodes))
                 while True:
                     todo = list(behind)
@@ -101,6 +177,11 @@ class Tree:
                         break
                     behind |= more
                 direct = sorted(c for c in behind if not any(i != c and self._sees_below(i, c) for i in behind))
+                if lk:
+                    for c in direct:
+                        if c != lk:
+                            later.setdefault(c, lk)
+                    direct = [lk]
                 parent, port = s, p
                 if len(direct) > 1:
                     parent, port = f"hub:{s}:{p}", None

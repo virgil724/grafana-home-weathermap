@@ -49,6 +49,17 @@ def views():
     }
 
 
+def with_lldp(v):
+    """What LLDP hears today. Flex sends its own MAC as port ID (no port); pve is known by name only;
+    a desktop on the router's L1 speaks LLDP too and the router's switch passes it on to RBR20."""
+    n = lambda chassis, name="", port="": {"chassis": chassis, "name": name, "port": port}  # noqa: E731
+    v["rbr20"]["lldp"] = {"lan": [n(FLX, "USW_MINI")], "wan": [n(D1)]}
+    v["rbs20"]["lldp"] = {"lan1": [n(FLX, "USW_MINI")]}
+    v["flex"]["lldp"] = {"2": [n(RBR)], "3": [n(RBS)], "5": [n(PVE2)]}
+    v["rb5009"]["lldp"] = {"ether2": [n(mac(50), "pve.example.org", "eno1")]}
+    return v
+
+
 def shape(tree):
     return {k: (n["parent"], n["port"], n["uplink"]) for k, n in tree.nodes.items()}
 
@@ -136,6 +147,46 @@ class TreeTest(unittest.TestCase):
         self.assertEqual(t.nodes["pc"]["parent"], "hub:flex:5")
         self.assertEqual(t.nodes["pve2"]["parent"], "hub:flex:5")
         self.assertEqual(t.locate(VM1), None)  # two blind nodes on that port: cannot tell
+
+    def test_lldp_agrees_and_names_the_hosts_ports(self):
+        v = with_lldp(views())
+        t = tp.Tree(v, INFRA)
+        want = shape(tp.Tree(views(), INFRA))
+        want["pve"] = ("rb5009", "ether2", "eno1")  # the RB5009 heard which port of pve it is
+        self.assertEqual(shape(t), want)
+        self.assertEqual(t.lldp_at("rb5009", "ether2"), "pve")
+        self.assertEqual(t.lldp_at("rbr20", "wan"), None)  # a device that speaks LLDP is not ours
+
+    def test_lldp_rules_out_a_false_hub(self):
+        """RBR20's table misses Flex (hardware forwarding): by the tables alone RBR20 and Flex both look
+        direct on the router's port 3. LLDP on RBR20's lan hears Flex, so Flex is behind RBR20."""
+        v = views()
+        v["rbr20"]["ports"]["lan"] = {W_RBS}
+        self.assertIn("hub:r6900:port3", tp.Tree(v, INFRA).nodes)
+        t = tp.Tree(with_lldp(v), INFRA)
+        self.assertNotIn("hub:r6900:port3", t.nodes)
+        self.assertEqual(shape(t)["flex"], ("rbr20", "lan", "2"))
+        self.assertEqual(shape(t)["rbs20"], ("flex", "3", "lan1"))
+
+    def test_lldp_finds_a_switch_the_tables_do_not_list(self):
+        v = with_lldp(views())
+        v["flex"]["ports"]["3"] = set()
+        v["r6900"]["ports"]["port3"] -= {RBS}
+        v["rbr20"]["ports"]["lan"] -= {RBS}
+        self.assertEqual(shape(tp.Tree(v, INFRA))["rbs20"], ("flex", "3", "lan1"))
+
+    def test_lldp_flex_uplink_without_the_reader_guessing(self):
+        v = with_lldp(views())
+        v["flex"]["uplink"] = None
+        self.assertEqual(shape(tp.Tree(v, INFRA))["flex"], ("rbr20", "lan", "2"))
+
+    def test_lldp_shared_segment_is_ignored(self):
+        """Something between forwards LLDP: RBR20's wan hears two of ours. Neither counts."""
+        v = with_lldp(views())
+        v["rbr20"]["lldp"]["wan"] = [{"chassis": RB5, "name": "", "port": ""}, {"chassis": PVE2, "name": "", "port": ""}]
+        t = tp.Tree(v, INFRA)
+        self.assertEqual(t.lldp_at("rbr20", "wan"), None)
+        self.assertEqual(shape(t), shape(tp.Tree(with_lldp(views()), INFRA)))
 
     def test_unreadable_switch(self):
         v = views()

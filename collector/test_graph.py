@@ -128,6 +128,9 @@ class ReadTest(unittest.TestCase):
                 ({"ap": "r6900", "port": "port3", "mac": "01:00:5e:00:00:01", "wireless": "0"}, 1),
                 ({"ap": "rbs20", "port": "lan1", "mac": tt.R69, "wireless": "0"}, 1)],
             "homemap_bridge_mac_info": [({"ap": "r6900", "mac": tt.R69}, 1)],
+            "homemap_lldp_neighbor_info": [
+                ({"ap": "r6900", "port": "port3", "chassis": tt.RBR.upper(), "name": "RBR20", "remote_port": "wan"}, 1),
+                ({"ap": "rbs20", "port": "lan1", "chassis": tt.FLX, "name": "", "remote_port": ""}, 1)],  # unreadable
             "homemap_station_signal_dbm": [({"ap": "r6900", "mac": tt.W_R69, "band": "2g"}, -70)],
             "homemap_station_inactive_milliseconds": [],
             'unpoller_device_info{name="Flex"}': [({"mac": tt.FLX}, 1)],
@@ -149,6 +152,11 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(names, {tt.D1: "printer"})
         self.assertEqual(guests, {"pve2": [{"id": "qemu/211", "name": "k3s"}]})
         self.assertEqual(wifi[("r6900", tt.W_R69)]["signal"], -70)
+        self.assertEqual(views["r6900"]["lldp"], {"port3": [{"chassis": tt.RBR, "name": "RBR20", "port": "wan"}]})
+        # The controller's uplink and LLDP table win over the guess from the free port.
+        fl = {"lldp": {"2": [{"chassis": tt.RBR, "name": "", "port": ""}]}, "uplink": "3"}
+        views = graph.read(lambda q: rows[q], cfg, None, fl)[0]
+        self.assertEqual((views["flex"]["uplink"], views["flex"]["lldp"]), ("3", fl["lldp"]))
 
 
 if __name__ == "__main__":
