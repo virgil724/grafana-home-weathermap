@@ -93,8 +93,16 @@ class Tree:
         return (self.lldp.get((s, p)) or (None,))[0]
 
     def _lldp_uplink(self, k):
-        ports = {p for (a, p), (b, _) in self.lldp.items() if a == k and b in self.nodes and b != k}
+        ports = {p for (a, p), (b, _) in self.lldp.items() if a == k and b in self.nodes and b != k and self._lldp_ok(k, p, b)}
         return next(iter(ports)) if len(ports) == 1 else None
+
+    def _lldp_ok(self, s, p, c):
+        """LLDP says c is directly on port p of s; not when s's own table has c on another port and
+        not on p (the cable moved and the neighbour entry has not timed out yet)."""
+        v, ms = self.views.get(s), self.macs_of(c)
+        if not v or not ms:
+            return True
+        return bool(v["ports"].get(p, set()) & ms) or not any(m & ms for q, m in v["ports"].items() if q != p)
 
     def uplink_of(self, k):
         c, v = self.infra.get(k, {}), self.views.get(k)
@@ -121,10 +129,41 @@ class Tree:
         """Whether switch i lists c on one of its downstream ports, or LLDP hears c on one."""
         up = self.uplink_of(i)
         # Which way an LLDP link points is only known once i's uplink is.
-        if up is not None and any(b == c and p not in (up, self.infra.get(i, {}).get("wan")) for (a, p), (b, _) in self.lldp.items() if a == i):
+        if up is not None and any(b == c and p not in (up, self.infra.get(i, {}).get("wan")) and self._lldp_ok(i, p, c)
+                                  for (a, p), (b, _) in self.lldp.items() if a == i):  # fmt: skip
             return True
+        return self._lists_below(i, c, up)
+
+    def _lists_below(self, i, c, up=None):
+        """Whether switch i's own table lists c on one of its downstream ports."""
         ms = self.macs_of(c)
-        return any(ms & s for s in self.downstream(i, up).values())
+        return any(ms & s for s in self.downstream(i, self.uplink_of(i) if up is None else up).values())
+
+    def _behind(self, s, behind):
+        """Grows `behind` (what is behind a port of s) by what the switches in it list below them,
+        and by switches s has not heard from lately (their entry aged out) that list below themselves
+        something behind this port and see s's side on their uplink."""
+        placed_macs = set().union(*(self.macs_of(a) for a in self.nodes))
+        while True:
+            todo = list(behind)
+            while todo:
+                i = todo.pop()
+                for below in self.downstream(i, self.uplink_of(i)).values():
+                    for k in self._owners(below) - set(self.nodes) - {s} - behind:
+                        behind.add(k)
+                        todo.append(k)
+            more = set()
+            for c, v in self.views.items():
+                if not v or c in self.nodes or c in behind:
+                    continue
+                up = self.uplink_of(c)
+                if not up or not (v["ports"].get(up, set()) & placed_macs):
+                    continue
+                if any(self._owners(m) & behind for m in self.downstream(c, up).values()):
+                    more.add(c)
+            if not more:
+                return behind
+            behind |= more
 
     def _grow(self):
         """Breadth first from the root. On each port, what is behind it is what the switch lists there
@@ -132,7 +171,10 @@ class Tree:
         OpenWrt APs, DSA) only learns part of the MACs in software, so one table alone is not enough.
         The direct children are the ones no other switch behind that port lists below itself.
         Where LLDP names the one on the port, that one alone is the direct child; the others the
-        tables put next to it are behind it, and hang from it if nothing further down claims them."""
+        tables put next to it are behind it, and hang from it if nothing further down claims them.
+        The tables overrule LLDP when they plainly disagree: the one LLDP names is on another port
+        of s (moved; its neighbour entry lives on for up to two minutes), or a switch behind the
+        port lists it below itself (something in between passed LLDP on)."""
         queue, later = [self.root], {}
         while queue or later:
             if not queue:  # what LLDP pushed behind a node and nothing below it took
@@ -148,34 +190,13 @@ class Tree:
                 if a == s and p not in ports and p not in (self.nodes[s]["uplink"], self.infra.get(s, {}).get("wan")):
                     ports[p] = set()
             for p, ms in sorted(ports.items(), key=lambda x: natural(x[0])):
-                behind = self._owners(ms) - set(self.nodes) - {s}
+                behind = self._behind(s, self._owners(ms) - set(self.nodes) - {s})
                 lk = self.lldp_at(s, p)
-                lk = lk if lk and lk not in self.nodes else None
-                if lk:
-                    behind.add(lk)
-                placed_macs = set().union(*(self.macs_of(a) for a in self.nodes))
-                while True:
-                    todo = list(behind)
-                    while todo:
-                        i = todo.pop()
-                        for below in self.downstream(i, self.uplink_of(i)).values():
-                            for k in self._owners(below) - set(self.nodes) - {s} - behind:
-                                behind.add(k)
-                                todo.append(k)
-                    # A switch s has not heard from lately (its entry aged out) still counts when it
-                    # lists below itself something behind this port and sees s's side on its uplink.
-                    more = set()
-                    for c, v in self.views.items():
-                        if not v or c in self.nodes or c in behind:
-                            continue
-                        up = self.uplink_of(c)
-                        if not up or not (v["ports"].get(up, set()) & placed_macs):
-                            continue
-                        if any(self._owners(m) & behind for m in self.downstream(c, up).values()):
-                            more.add(c)
-                    if not more:
-                        break
-                    behind |= more
+                if lk and (lk in self.nodes or not self._lldp_ok(s, p, lk)
+                           or any(i != lk and self._lists_below(i, lk) for i in behind)):  # fmt: skip
+                    lk = None
+                if lk and lk not in behind:
+                    behind = self._behind(s, behind | {lk})
                 direct = sorted(c for c in behind if not any(i != c and self._sees_below(i, c) for i in behind))
                 if lk:
                     for c in direct:

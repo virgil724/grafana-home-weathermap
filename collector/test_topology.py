@@ -180,6 +180,27 @@ class TreeTest(unittest.TestCase):
         v["flex"]["uplink"] = None
         self.assertEqual(shape(tp.Tree(v, INFRA))["flex"], ("rbr20", "lan", "2"))
 
+    def test_lldp_stale_after_a_move_loses_to_the_table(self):
+        """RB5009 moved from Flex port 1 to 4. The Flex's LLDP entry on 1 lives on until it times out;
+        its table already has the RB5009 on 4."""
+        v = with_lldp(views())
+        v["flex"]["ports"]["4"] = v["flex"]["ports"].pop("1")
+        v["flex"]["lldp"]["1"] = [{"chassis": RB5, "name": "", "port": ""}]
+        self.assertEqual(shape(tp.Tree(v, INFRA))["rb5009"], ("flex", "4", "ether1-Wan"))
+
+    def test_lldp_passed_on_by_a_switch_in_between_loses_to_the_table(self):
+        """pve2 moved behind RBS20 (lan2), which does not speak LLDP but passes it on: the Flex hears
+        pve2 on port 3. RBS20's table lists pve2 below itself, so RBS20 is in between."""
+        v = with_lldp(views())
+        del v["rbs20"]["lldp"]
+        del v["flex"]["ports"]["5"], v["flex"]["lldp"]["5"]
+        v["flex"]["ports"]["3"] |= {PVE2, VM1, VM2}
+        v["flex"]["lldp"]["3"] = [{"chassis": PVE2, "name": "", "port": ""}]
+        v["rbs20"]["ports"]["lan2"] = {PVE2, VM1, VM2}
+        s = shape(tp.Tree(v, INFRA))
+        self.assertEqual(s["rbs20"], ("flex", "3", "lan1"))
+        self.assertEqual(s["pve2"], ("rbs20", "lan2", None))
+
     def test_lldp_shared_segment_is_ignored(self):
         """Something between forwards LLDP: RBR20's wan hears two of ours. Neither counts."""
         v = with_lldp(views())

@@ -57,4 +57,10 @@ lldpd only sends and listens; it changes no forwarding. What was set up:
 A switch that does not stop LLDP (the R6900's Broadcom chip) passes it on, so a port can hear a
 device that is not directly on it; a port that hears more than one of ours is not used.
 
+LLDP comes first, the MAC tables second, and the tables overrule LLDP when they plainly disagree:
+the neighbour is in the switch's table on another port and not on this one (a moved cable; the
+neighbour entry lives on until its TTL, about two minutes), or a switch behind the port lists the
+neighbour below itself (something in between passed LLDP on). Around both sits the hysteresis and
+the last known tree for switches that cannot be read.
+
 Tests: `cd collector && python -m unittest`.
