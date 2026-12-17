@@ -1157,8 +1157,9 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [links, nodes]);
 
-  // Home Weathermap fork: device nodes whose link is drawn (see the node layer).
-  const liveLinkEnds = new Set(links.filter((l) => l.liveDevice).map((l) => l.nodes[1].id));
+  // Home Weathermap fork: live nodes with a link drawn, at either end (see the node layer). In flow
+  // mode a service that only calls others is never a link's second node.
+  const liveLinkEnds = new Set(links.filter((l) => l.liveDevice).flatMap((l) => [l.nodes[0].id, l.nodes[1].id]));
 
   // Home Weathermap fork: fade class of a live device's node or link.
   const fadeMs = Math.max(0, wm?.settings?.live?.fadeMs ?? 400);
