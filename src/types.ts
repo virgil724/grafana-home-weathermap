@@ -382,6 +382,10 @@ export interface WeathermapSettings {
     // Hovering a link highlights its whole VIA chain and fades unrelated
     // links (#179). Off by default.
     hoverHighlight?: boolean;
+    // Home Weathermap fork: in view mode, clicking a node (one without a dashboard link) keeps
+    // everything upstream and downstream of it (see resolveNodeChain) and fades the rest; click
+    // it again, the background, or press Escape to show everything. Off by default.
+    clickFocus?: boolean;
     // Hide link value labels once zoomed out this many wheel steps or more
     // (zoomScale >= threshold). 0/unset = always show (#179).
     labelHideZoom?: number;

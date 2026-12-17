@@ -5,6 +5,7 @@ import { theme } from '../testData';
 import { liveMap } from './testLive';
 import { flowItems, flowLabel, layoutFlow, mergePairs, parseFlow } from './flowGraph';
 import { mergeGraph } from './mergeGraph';
+import { resolveNodeChain } from '../utils';
 
 function edgeFrame(edges: Array<[string, string, number]>) {
   return toDataFrame({
@@ -118,5 +119,22 @@ describe('flowItems', () => {
     const merged = mergeGraph({ ...wm, nodes: [], links: [] }, items, []);
     expect(merged.nodes).toHaveLength([...items.values()].filter((i) => i.node).length);
     expect(merged.links).toHaveLength(9);
+  });
+});
+
+describe('resolveNodeChain (click focus)', () => {
+  it('keeps every caller up the chain and every dependency down it, nothing beside', () => {
+    const { live } = liveMap();
+    const items = flowItems({ ...live, mode: 'flow', flow: FLOW }, parseFlow([edgeFrame(EDGES)], 'edges')!, theme);
+    const links = [...items.values()].flatMap((i) => (i.link ? [i.link] : []));
+    const ghost = resolveNodeChain(links, 'ghost/ghost');
+    expect([...ghost.nodes].sort()).toEqual([
+      'cloudflared/cloudflared-home', 'ghost/ghost', 'ghost/mysql', 'internet@in', 'internet@out', 'lan-88@in',
+      'traefik/servicelb', 'traefik/traefik',
+    ]);
+    expect(ghost.links.has('immich/immich-server->immich/redis')).toBe(false);
+    expect(ghost.links.has('internet->cloudflared/cloudflared-home')).toBe(true);
+    const redis = resolveNodeChain(links, 'immich/redis');
+    expect([...redis.nodes].sort()).toEqual(['immich/immich-server', 'immich/redis']);
   });
 });

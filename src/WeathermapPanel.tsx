@@ -45,6 +45,7 @@ import {
   isDrawableLink,
   handleVersionedStateUpdates,
   resolveLinkChain,
+  resolveNodeChain,
   spreadLabels,
   LabelPlacement,
   sanitizeUrl,
@@ -230,6 +231,26 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
 
   const [draggedNode, setDraggedNode] = useState(null as unknown as DrawnNode);
   const [selectedNodes, setSelectedNodes] = useState([] as DrawnNode[]);
+
+  // Home Weathermap fork: click focus (settings.link.clickFocus). A node click
+  // sets nodeClicked so the svg's own click (it bubbles there next) keeps the
+  // focus; a click on the background clears it unless the mouse moved (a pan).
+  const clickFocusOn = Boolean(wm?.settings?.link?.clickFocus) && !isEditMode;
+  const [focusNodeId, setFocusNodeId] = useState<string | null>(null);
+  const nodeClicked = useRef(false);
+  const pressedAt = useRef<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    if (!clickFocusOn || focusNodeId === null) {
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setFocusNodeId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [clickFocusOn, focusNodeId]);
 
   // Background image health (#344). A background that 404s, is refused, or is
   // rejected by the sanitizer renders as nothing at all — the map draws its
@@ -1001,7 +1022,13 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
   // chain at full opacity and fades every other link and value label.
   const hoverChain =
     wm?.settings?.link?.hoverHighlight && hoveredLink ? resolveLinkChain(wm.links, hoveredLink.link.id) : null;
-  const linkOpacity = (id: string) => (hoverChain && !hoverChain.has(id) ? 0.12 : 1);
+  const focusChain =
+    clickFocusOn && focusNodeId !== null && wm?.nodes.some((n) => n.id === focusNodeId)
+      ? resolveNodeChain(wm.links, focusNodeId)
+      : null;
+  const linkOpacity = (id: string) =>
+    (hoverChain && !hoverChain.has(id)) || (focusChain && !focusChain.links.has(id)) ? 0.12 : 1;
+  const nodeOpacity = (id: string) => (focusChain && !focusChain.nodes.has(id) ? 0.2 : 1);
 
   // Zoom-dependent labels (#179): hide value labels once zoomed out past the
   // configured number of wheel steps.
@@ -1635,8 +1662,19 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
           ref={setSvgRef}
           onMouseDown={(e) => {
             e.preventDefault();
+            pressedAt.current = { x: e.clientX, y: e.clientY };
             updateAspects();
             setDragging(true);
+          }}
+          onClick={(e) => {
+            if (nodeClicked.current) {
+              nodeClicked.current = false;
+              return;
+            }
+            const p = pressedAt.current;
+            if (clickFocusOn && (!p || Math.hypot(e.clientX - p.x, e.clientY - p.y) < 4)) {
+              setFocusNodeId(null);
+            }
           }}
           onMouseMove={(e) => {
             if (
@@ -1663,6 +1701,7 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
           }}
           onDoubleClick={() => {
             setSelectedNodes([]);
+            setFocusNodeId(null);
             if (viewInteractions) {
               // Double-click resets the viewer-local zoom/pan to the saved view.
               setViewZoomDelta(0);
@@ -2261,6 +2300,8 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
                 }
                 const globalOn = anim?.enabled ?? false;
                 const animated = resolvedLinks
+                  // Home Weathermap fork: no dots on links faded by click focus.
+                  .filter((d) => !focusChain || focusChain.links.has(d.id))
                   .filter((d) => {
                     const override = d.animation ?? 'inherit';
                     return globalOn ? override !== 'disabled' : override === 'enabled';
@@ -2380,7 +2421,11 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
                 .filter((d) => !d.liveDevice || liveLinkEnds.has(d.id))
                 .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0) || a.index - b.index)
                 .map((d) => (
-                <g key={d.id} className={liveFxClass(d)}>
+                <g
+                  key={d.id}
+                  className={liveFxClass(d)}
+                  style={focusChain ? { opacity: nodeOpacity(d.id), transition: 'opacity 150ms' } : undefined}
+                >
                 <MapNode
                   {...{
                     node: d,
@@ -2454,6 +2499,9 @@ export const WeathermapPanel: React.FC<PanelProps<SimpleOptions>> = (props: Pane
                         });
                       } else if (!isEditMode && clicked.dashboardLink) {
                         openDashboardLink(clicked.dashboardLink, clicked.openInSameTab);
+                      } else if (clickFocusOn) {
+                        nodeClicked.current = true;
+                        setFocusNodeId((f) => (f === clicked.id ? null : clicked.id));
                       }
                       // No options write here: a click changes nothing that is
                       // saved. Drops are persisted by onStop, and selection

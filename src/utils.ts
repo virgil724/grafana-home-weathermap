@@ -1177,6 +1177,41 @@ export function aggregateFieldValues(
 }
 
 /**
+ * Home Weathermap fork: everything on a node's paths, for click focus. Links
+ * are followed from their A end (nodes[0]) to their Z end (nodes[1]): up to
+ * whatever leads to the node, and down to whatever it leads to (in flow mode,
+ * every caller up the chain and every dependency down it). The node itself is
+ * always in the result.
+ */
+export function resolveNodeChain(allLinks: Link[], nodeId: string): { nodes: Set<string>; links: Set<string> } {
+  const nodes = new Set<string>([nodeId]);
+  const links = new Set<string>();
+  const usable = allLinks.filter((l) => !!l?.nodes?.[0]?.id && !!l?.nodes?.[1]?.id);
+  const walk = (from: 0 | 1, to: 0 | 1) => {
+    const seen = new Set<string>([nodeId]);
+    const queue = [nodeId];
+    while (queue.length > 0) {
+      const id = queue.shift()!;
+      for (const l of usable) {
+        if (l.nodes[from].id !== id) {
+          continue;
+        }
+        links.add(l.id);
+        const next = l.nodes[to].id;
+        nodes.add(next);
+        if (!seen.has(next)) {
+          seen.add(next);
+          queue.push(next);
+        }
+      }
+    }
+  };
+  walk(0, 1); // downstream
+  walk(1, 0); // upstream
+  return { nodes, links };
+}
+
+/**
  * Resolve the full VIA chain a link belongs to (#179): starting from one link,
  * walk backward through connection-node sources and forward through
  * connection-node targets, collecting every segment of the logical link.
