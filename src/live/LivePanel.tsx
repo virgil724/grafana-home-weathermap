@@ -14,11 +14,12 @@ import { locationService } from '@grafana/runtime';
 import { useTheme2 } from '@grafana/ui';
 import { WeathermapPanel } from '../WeathermapPanel';
 import { DeviceStatus, deviceItems, heartbeatAge, mergeDevices, parseDevices, stripDevices } from './mergeDevices';
-import { GraphRow, Shown as GraphShown, graphItems, mergeGraph, parseGraph } from './mergeGraph';
+import { Drawn, GraphRow, graphItems, mergeGraph, parseGraph } from './mergeGraph';
+import { FlowRow, flowItems, parseFlow } from './flowGraph';
 
-// Device rows (mode 'devices') or graph rows (mode 'graph'): both carry a status.
+// Device rows (mode 'devices'), graph rows (mode 'graph') or edges (mode 'flow'): all carry a status.
 type Row = { status: DeviceStatus };
-type Shown = GraphShown;
+type Shown = Drawn;
 type Items = Map<string, Shown>;
 
 const NO_ITEMS: Items = new Map();
@@ -41,14 +42,19 @@ export const NO_DEVICE_STATE: DeviceState = { data: null, lastGood: null, shown:
  */
 export function nextDevices(prev: DeviceState, data: PanelData, live: LiveSettings, ownRefIds: Set<string>): DeviceState {
   const parsed: Row[] | null =
-    live.mode === 'graph' ? parseGraph(data.series, live.devicesRefId) : parseDevices(data.series, live.devicesRefId);
+    live.mode === 'graph'
+      ? parseGraph(data.series, live.devicesRefId)
+      : live.mode === 'flow'
+        ? parseFlow(data.series, live.devicesRefId)
+        : parseDevices(data.series, live.devicesRefId);
   if (data.state === LoadingState.Loading && parsed === null && prev.data) {
     return { ...prev, data };
   }
   // Measured against the end of the query's time range: when the data was asked for.
   const queriedAt = data.timeRange?.to?.valueOf();
-  const age =
-    typeof queriedAt === 'number' && Number.isFinite(queriedAt)
+  const age = !live.heartbeatRefId
+    ? 0
+    : typeof queriedAt === 'number' && Number.isFinite(queriedAt)
       ? heartbeatAge(data.series, live.heartbeatRefId, queriedAt)
       : null;
   const failed =
@@ -74,7 +80,7 @@ export const LivePanel: React.FC<PanelProps<SimpleOptions>> = (props) => {
 
   // The panel only gets the traffic frames; the device and heartbeat frames are ours.
   const ownRefIds = useMemo(
-    () => new Set(on && live ? [live.devicesRefId, live.heartbeatRefId] : []),
+    () => new Set(on && live ? [live.devicesRefId, live.heartbeatRefId].filter(Boolean) : []),
     [on, live]
   );
   const panelData: PanelData = useMemo(
@@ -96,7 +102,9 @@ export const LivePanel: React.FC<PanelProps<SimpleOptions>> = (props) => {
       on && live && wm
         ? live.mode === 'graph'
           ? graphItems(live, devices as GraphRow[], theme)
-          : (deviceItems(wm, live, devices as Parameters<typeof deviceItems>[2], theme) as Items)
+          : live.mode === 'flow'
+            ? flowItems(live, devices as FlowRow[], theme)
+            : (deviceItems(wm, live, devices as Parameters<typeof deviceItems>[2], theme) as Items)
         : NO_ITEMS,
     // `devices` is a new array on every refresh; only a real change matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -155,7 +163,7 @@ export const LivePanel: React.FC<PanelProps<SimpleOptions>> = (props) => {
   const merged = useMemo(
     () =>
       on && live && wm
-        ? live.mode === 'graph'
+        ? live.mode === 'graph' || live.mode === 'flow'
           ? mergeGraph(wm, items, leavingList)
           : mergeDevices(wm, live, items as Parameters<typeof mergeDevices>[2], leavingList as Parameters<typeof mergeDevices>[3])
         : wm,

@@ -132,6 +132,12 @@ export interface Shown {
   link?: Link;
 }
 
+/** What mergeGraph draws: a node, a link, or a node with its link (graph mode). */
+export interface Drawn {
+  node?: Node;
+  link?: Link;
+}
+
 function freshAnchors(): Node['anchors'] {
   return {
     0: { numLinks: 0, numFilledLinks: 0 },
@@ -260,21 +266,26 @@ export function graphItems(live: LiveSettings, rows: GraphRow[], theme: GrafanaT
   return out;
 }
 
-/** The saved map (in graph mode, normally empty) plus the graph. `leaving` items fade out with no traffic. */
-export function mergeGraph(wm: Weathermap, items: Map<string, Shown>, leaving: Shown[]): Weathermap {
+/** The saved map (in graph and flow mode, normally empty) plus the graph. `leaving` items fade out with no traffic. */
+export function mergeGraph(wm: Weathermap, items: Map<string, Drawn>, leaving: Drawn[]): Weathermap {
   const nodes: Node[] = [];
   const links: Link[] = [];
   for (const { node, link } of items.values()) {
-    nodes.push(node);
+    if (node) {
+      nodes.push(node);
+    }
     if (link) {
       links.push(link);
     }
   }
   for (const { node, link } of leaving) {
-    if (items.has(node.id)) {
+    const id = node?.id ?? link?.id;
+    if (id !== undefined && items.has(id)) {
       continue;
     }
-    nodes.push({ ...node, liveFx: 'leaving' });
+    if (node) {
+      nodes.push({ ...node, liveFx: 'leaving' });
+    }
     if (link) {
       links.push({
         ...link,

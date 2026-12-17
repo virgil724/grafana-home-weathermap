@@ -298,10 +298,12 @@ export interface LiveSettings {
   // 'devices' (default): Wi-Fi devices merged into the saved map. 'graph': the whole map comes from
   // the devices query, one row per node (id, parent, label, icon, status, x, y, a_anchor, z_anchor,
   // a_index, port_parent, port_self, link); the saved map only holds the templates.
-  mode?: 'devices' | 'graph';
+  // 'flow': a service map laid out here from the devices query, one row per edge (client, server,
+  // and a number); see FlowSettings. The traffic query names its series "src|dst".
+  mode?: 'devices' | 'graph' | 'flow';
   // Table query: one row per device (mac, label, ap, slot, status, icon). slot -1: one of the others.
   devicesRefId: string;
-  // Query whose value is the Unix time the device list was last worked out.
+  // Query whose value is the Unix time the device list was last worked out. Empty: no heartbeat check.
   heartbeatRefId: string;
   heartbeatMaxAgeSec: number;
   // Traffic values older than this show n/a and get no dots. 0 or unset: off.
@@ -318,6 +320,29 @@ export interface LiveSettings {
   noDataText?: string;
   nodeTemplate?: Partial<Node>;
   linkTemplate?: Partial<Link>;
+  flow?: FlowSettings;
+}
+
+// Mode 'flow'. Endpoint names are "namespace/workload" or, without a '/', an outside address.
+export interface FlowSettings {
+  // Panel coordinates of the first column and the top, and the spacing.
+  left?: number;
+  top?: number;
+  columnGap?: number;
+  rowGap?: number;
+  // [regex on the whole name, column]: services that keep a column (entry points, the proxy).
+  // Other services start right of the last pinned column. Column 1 is for entry points: their
+  // outside peers are drawn as callers even when the entry point dialled out (a tunnel).
+  columns?: Array<[string, number]>;
+  // [regex on the whole name, icon name] for workloads, first match wins.
+  icons?: Array<[string, string]>;
+  defaultIcon?: string;
+  // Outside addresses by name: label and icon.
+  outside?: Record<string, { label?: string; icon?: string }>;
+  outsideIcon?: string;
+  outsideBorder?: string;
+  // Labels by name (default: the workload, or namespace/workload when it does not repeat the namespace).
+  labels?: Record<string, string>;
 }
 
 export interface WeathermapSettings {
