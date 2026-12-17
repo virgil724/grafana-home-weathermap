@@ -1,6 +1,10 @@
 """Tests of r6900_exporter.py and homemap_sync.py. Fake data only. Run: python -m unittest (in collector/)."""
 
+import http.client
+import threading
 import unittest
+from http.server import ThreadingHTTPServer
+from unittest import mock
 
 import homemap_sync as hs
 import r6900_exporter as rx
@@ -112,6 +116,122 @@ class Sync(unittest.TestCase):
 
         with self.assertRaises(OSError):
             hs.step({}, broken, CFG, 0)
+
+
+class _FakeWorker:
+    def __init__(self, alive=True):
+        self.alive = alive
+
+    def is_alive(self):
+        return self.alive
+
+
+def _start_server(handler_cls):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server
+
+
+def _get(server, path):
+    host, port = server.server_address
+    conn = http.client.HTTPConnection(host, port, timeout=5)
+    try:
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        return resp.status, resp.read().decode("utf-8")
+    finally:
+        conn.close()
+
+
+class Healthz(unittest.TestCase):
+    def test_r6900_healthz_healthy_stale_dead_and_no_ssh(self):
+        now = [100.0]
+        state = rx.State(clock=lambda: now[0])
+        worker = _FakeWorker(alive=True)
+        server = _start_server(rx.make_handler(state, max_age=40.0, health_max_age=30.0, worker=worker, clock=lambda: now[0]))
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        with mock.patch.object(rx.subprocess, "Popen", side_effect=AssertionError("ssh must not be called")) as popen:
+            status, body = _get(server, "/healthz")
+            self.assertEqual(status, 200)
+            self.assertEqual(body, "ok\n")
+
+            # Stale heartbeat -> 503
+            now[0] = 131.0
+            status, body = _get(server, "/healthz")
+            self.assertEqual(status, 503)
+            self.assertIn("stale", body)
+
+            # Touching heartbeat restores 200
+            state.touch(now[0])
+            status, body = _get(server, "/healthz")
+            self.assertEqual(status, 200)
+
+            # Dead worker -> 503 even with fresh heartbeat
+            worker.alive = False
+            status, body = _get(server, "/healthz")
+            self.assertEqual(status, 503)
+            self.assertIn("dead", body)
+
+            # /metrics and 404 still work without triggering SSH
+            status, body = _get(server, "/metrics")
+            self.assertEqual(status, 200)
+            self.assertIn("homemap_r6900_up 0", body)
+
+            status, _ = _get(server, "/unknown")
+            self.assertEqual(status, 404)
+            popen.assert_not_called()
+
+    def test_homemap_sync_healthz_healthy_stale_dead_and_no_external_calls(self):
+        now = [200.0]
+        lock = threading.Lock()
+        current = {"text": "home_map_heartbeat_timestamp_seconds 1.000\n", "heartbeat": now[0]}
+        worker = _FakeWorker(alive=True)
+        server = _start_server(hs.make_handler(lock, current, health_max_age=30.0, worker=worker, clock=lambda: now[0]))
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        with (
+            mock.patch.object(hs, "prom_query", side_effect=AssertionError("prom_query must not be called")) as pq,
+            mock.patch.object(hs, "read_rb", side_effect=AssertionError("read_rb must not be called")) as rb,
+            mock.patch.object(hs.routeros, "Api", side_effect=AssertionError("routeros must not be called")) as ros,
+            mock.patch.object(hs.unifi, "Controller", side_effect=AssertionError("unifi must not be called")) as uni,
+        ):
+            status, body = _get(server, "/healthz")
+            self.assertEqual(status, 200)
+            self.assertEqual(body, "ok\n")
+
+            # Stale heartbeat -> 503
+            now[0] = 231.0
+            status, body = _get(server, "/healthz")
+            self.assertEqual(status, 503)
+            self.assertIn("stale", body)
+
+            # Updating heartbeat restores 200
+            with lock:
+                current["heartbeat"] = now[0]
+            status, body = _get(server, "/healthz")
+            self.assertEqual(status, 200)
+
+            # Dead worker -> 503 even with fresh heartbeat
+            worker.alive = False
+            status, body = _get(server, "/healthz")
+            self.assertEqual(status, 503)
+            self.assertIn("dead", body)
+
+            # /metrics and 404 still work without triggering external calls
+            status, body = _get(server, "/metrics")
+            self.assertEqual(status, 200)
+            self.assertIn("home_map_heartbeat_timestamp_seconds 1.000", body)
+
+            status, _ = _get(server, "/unknown")
+            self.assertEqual(status, 404)
+            pq.assert_not_called()
+            rb.assert_not_called()
+            ros.assert_not_called()
+            uni.assert_not_called()
 
 
 if __name__ == "__main__":

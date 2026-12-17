@@ -17,7 +17,7 @@ neighbours (graph.py; the RB5009 over its API, the Flex from the UniFi controlle
   home_map_flow_bps{link="g:<key>",dir}  traffic of each of its links (A: parent -> node)
 
 Environment: PROM_URL, CONFIG (JSON file), STATE (JSON file), PORT (default 9102),
-EVERY (seconds, default 15).
+EVERY (seconds, default 15), HEALTH_MAX_AGE (seconds before /healthz reports a stalled sync loop).
 Config: {"slots": {"rbr20": 3, ...}, "grace_sec": 600, "names": {"aa:bb:..": "Phone"},
          "icons": {"aa:bb:..": "computers_monitors/laptop-device"}, "default_icon": "...",
          "readable": {"rbr20": "up{ap=\"rbr20\"}", "r6900": "min(homemap_r6900_up)"}}
@@ -222,44 +222,32 @@ def render_graph(items, layout, links, flows):
     return "\n".join(out) + "\n"
 
 
-def main():
-    env = os.environ
-    cfg = json.loads(pathlib.Path(env["CONFIG"]).read_text(encoding="utf-8"))
-    state_path = pathlib.Path(env["STATE"])
-    saved = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
-    if "legacy" not in saved:  # the state file before the graph: the device list only
-        saved = {"legacy": saved, "graph": {}}
-    state, gstate = saved["legacy"], saved["graph"]
-    every = float(env.get("EVERY", "15"))
-    query = lambda q: prom_query(env["PROM_URL"], q)  # noqa: E731
-    lock = threading.Lock()
-    current = {"text": None}
-    flex_lldp = FlexLldp(cfg)
+def is_healthy(lock, current, health_max_age, worker=None, now=None):
+    """Local-only liveness check: sync worker thread alive and loop heartbeat fresh."""
+    if worker is not None and not worker.is_alive():
+        return False, "worker dead\n"
+    ts = time.monotonic() if now is None else now
+    with lock:
+        hb = current.get("heartbeat")
+    if hb is None or (ts - hb) > health_max_age:
+        return False, "heartbeat stale\n"
+    return True, "ok\n"
 
-    def loop():
-        nonlocal state, gstate
-        while True:
-            now = time.time()
-            try:
-                state, devs, rates = step(state, query, cfg, now)
-                text = render(devs, rates, now, cfg)
-                if cfg.get("infra"):
-                    gstate, items, layout, links, flows = graph_step(gstate, query, cfg, now, read_rb(cfg), flex_lldp(cfg, now))
-                    text += render_graph(items, layout, links, flows)
-                with lock:
-                    current["text"] = text
-                tmp = state_path.with_suffix(".tmp")
-                tmp.write_text(json.dumps({"legacy": state, "graph": gstate}, ensure_ascii=False), encoding="utf-8")
-                os.replace(tmp, state_path)
-            except Exception as e:  # Prometheus down or a bad answer: keep the old heartbeat, so the map says so
-                print(time.strftime("%H:%M:%S"), "sync failed:", e, flush=True)
-            time.sleep(every)
 
-    threading.Thread(target=loop, daemon=True).start()
-
+def make_handler(lock, current, health_max_age, worker=None, clock=time.monotonic):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path != "/metrics":
+            path = self.path.split("?", 1)[0]
+            if path == "/healthz":
+                ok, msg = is_healthy(lock, current, health_max_age, worker=worker, now=clock())
+                body = msg.encode()
+                self.send_response(200 if ok else 503)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if path != "/metrics":
                 self.send_error(404)
                 return
             with lock:
@@ -274,7 +262,53 @@ def main():
         def log_message(self, *args):
             pass
 
-    ThreadingHTTPServer(("0.0.0.0", int(env.get("PORT", "9102"))), Handler).serve_forever()
+    return Handler
+
+
+def main():
+    env = os.environ
+    cfg = json.loads(pathlib.Path(env["CONFIG"]).read_text(encoding="utf-8"))
+    state_path = pathlib.Path(env["STATE"])
+    saved = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    if "legacy" not in saved:  # the state file before the graph: the device list only
+        saved = {"legacy": saved, "graph": {}}
+    state, gstate = saved["legacy"], saved["graph"]
+    every = float(env.get("EVERY", "15"))
+    health_max_age = float(env.get("HEALTH_MAX_AGE", str(max(120.0, 4 * every))))
+    query = lambda q: prom_query(env["PROM_URL"], q)  # noqa: E731
+    lock = threading.Lock()
+    current = {"text": None, "heartbeat": time.monotonic()}
+    flex_lldp = FlexLldp(cfg)
+
+    def loop():
+        nonlocal state, gstate
+        while True:
+            now = time.time()
+            with lock:
+                current["heartbeat"] = time.monotonic()
+            try:
+                state, devs, rates = step(state, query, cfg, now)
+                text = render(devs, rates, now, cfg)
+                if cfg.get("infra"):
+                    gstate, items, layout, links, flows = graph_step(gstate, query, cfg, now, read_rb(cfg), flex_lldp(cfg, now))
+                    text += render_graph(items, layout, links, flows)
+                with lock:
+                    current["text"] = text
+                tmp = state_path.with_suffix(".tmp")
+                tmp.write_text(json.dumps({"legacy": state, "graph": gstate}, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, state_path)
+            except Exception as e:  # Prometheus down or a bad answer: keep the old heartbeat, so the map says so
+                print(time.strftime("%H:%M:%S"), "sync failed:", e, flush=True)
+            finally:
+                with lock:
+                    current["heartbeat"] = time.monotonic()
+            time.sleep(every)
+
+    worker = threading.Thread(target=loop, daemon=True)
+    worker.start()
+
+    handler = make_handler(lock, current, health_max_age, worker=worker)
+    ThreadingHTTPServer(("0.0.0.0", int(env.get("PORT", "9102"))), handler).serve_forever()
 
 
 if __name__ == "__main__":

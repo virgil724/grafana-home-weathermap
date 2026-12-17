@@ -5,7 +5,8 @@ every 10 s, ending with a line "end". This keeps a single connection open, becau
 limits new SSH connections per source. Standard library only.
 
 Environment: SSH_TARGET (user@host), SSH_KEY, SSH_KNOWN_HOSTS, SSH_HOST_KEY_ALIAS,
-PORT (default 9101), MAX_AGE (seconds a snapshot stays valid, default 40), RETRY (default 30).
+PORT (default 9101), MAX_AGE (seconds a snapshot stays valid, default 40), RETRY (default 30),
+HEALTH_MAX_AGE (seconds before /healthz reports a stalled reader loop).
 """
 
 import os
@@ -101,15 +102,34 @@ def render(snap, age, max_age):
 
 
 class State:
-    def __init__(self):
+    def __init__(self, clock=time.monotonic):
         self.lock = threading.Lock()
         self.snap = None
         self.at = 0.0
+        self.heartbeat = clock()
+
+    def touch(self, now=None):
+        ts = time.monotonic() if now is None else now
+        with self.lock:
+            self.heartbeat = ts
 
 
-def reader(state, cmd, retry):
+def is_healthy(state, health_max_age, worker=None, now=None):
+    """Local-only liveness check: worker thread alive and loop heartbeat fresh."""
+    if worker is not None and not worker.is_alive():
+        return False, "worker dead\n"
+    ts = time.monotonic() if now is None else now
+    with state.lock:
+        hb = state.heartbeat
+    if (ts - hb) > health_max_age:
+        return False, "heartbeat stale\n"
+    return True, "ok\n"
+
+
+def reader(state, cmd, retry, clock=time.monotonic):
     while True:
         started = time.time()
+        state.touch(clock())
         try:
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             lines = []
@@ -117,8 +137,9 @@ def reader(state, cmd, retry):
                 line = line.rstrip("\n")
                 if line == "end":
                     snap = parse(lines)
+                    now_mono = clock()
                     with state.lock:
-                        state.snap, state.at = snap, time.time()
+                        state.snap, state.at, state.heartbeat = snap, time.time(), now_mono
                     lines = []
                 else:
                     lines.append(line)
@@ -127,26 +148,25 @@ def reader(state, cmd, retry):
             print(time.strftime("%H:%M:%S"), "ssh ended", proc.returncode, err[-300:], flush=True)
         except OSError as e:
             print(time.strftime("%H:%M:%S"), "ssh failed", e, flush=True)
+        state.touch(clock())
         # Never more than one new connection per `retry` seconds.
         time.sleep(max(0.0, retry - (time.time() - started)) + 1)
 
 
-def main():
-    env = os.environ
-    cmd = [
-        "ssh", "-T", "-i", env["SSH_KEY"],
-        "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
-        "-o", f"UserKnownHostsFile={env['SSH_KNOWN_HOSTS']}", "-o", f"HostKeyAlias={env['SSH_HOST_KEY_ALIAS']}",
-        "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=10",
-        env["SSH_TARGET"],
-    ]  # fmt: skip
-    max_age, retry = float(env.get("MAX_AGE", "40")), float(env.get("RETRY", "30"))
-    state = State()
-    threading.Thread(target=reader, args=(state, cmd, retry), daemon=True).start()
-
+def make_handler(state, max_age, health_max_age, worker=None, clock=time.monotonic):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path != "/metrics":
+            path = self.path.split("?", 1)[0]
+            if path == "/healthz":
+                ok, msg = is_healthy(state, health_max_age, worker=worker, now=clock())
+                body = msg.encode()
+                self.send_response(200 if ok else 503)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if path != "/metrics":
                 self.send_error(404)
                 return
             with state.lock:
@@ -161,7 +181,26 @@ def main():
         def log_message(self, *args):
             pass
 
-    ThreadingHTTPServer(("0.0.0.0", int(env.get("PORT", "9101"))), Handler).serve_forever()
+    return Handler
+
+
+def main():
+    env = os.environ
+    cmd = [
+        "ssh", "-T", "-i", env["SSH_KEY"],
+        "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=yes",
+        "-o", f"UserKnownHostsFile={env['SSH_KNOWN_HOSTS']}", "-o", f"HostKeyAlias={env['SSH_HOST_KEY_ALIAS']}",
+        "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=10",
+        env["SSH_TARGET"],
+    ]  # fmt: skip
+    max_age, retry = float(env.get("MAX_AGE", "40")), float(env.get("RETRY", "30"))
+    health_max_age = float(env.get("HEALTH_MAX_AGE", str(max(120.0, 3 * max_age, 2 * retry + 60.0))))
+    state = State()
+    worker = threading.Thread(target=reader, args=(state, cmd, retry), daemon=True)
+    worker.start()
+
+    handler = make_handler(state, max_age, health_max_age, worker=worker)
+    ThreadingHTTPServer(("0.0.0.0", int(env.get("PORT", "9101"))), handler).serve_forever()
 
 
 if __name__ == "__main__":
